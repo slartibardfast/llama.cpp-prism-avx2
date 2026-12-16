@@ -6,6 +6,8 @@
 #include "llama-batch.h"
 #include "llama-io.h"
 #include "llama-memory.h"
+#include "llama-memory-hybrid.h"
+#include "llama-memory-recurrent.h"
 #include "llama-mmap.h"
 #include "llama-model.h"
 #include "llama-ext.h"
@@ -776,7 +778,19 @@ float * llama_context::get_mtp_logits() {
     if (!mtp_logits_valid || mtp_logits_buf.empty()) {
         return nullptr;
     }
-    return mtp_logits_buf.data();
+    // Default: return the LAST position's chunk for backward compatibility.
+    const int64_t last_pos = mtp_n_pos > 0 ? mtp_n_pos - 1 : 0;
+    return mtp_logits_buf.data() + (size_t)(last_pos * mtp_n_drafts * mtp_n_vocab);
+}
+
+float * llama_context::get_mtp_logits_ith(int32_t i) {
+    if (!mtp_logits_valid || mtp_logits_buf.empty()) {
+        return nullptr;
+    }
+    if (i < 0 || i >= (int32_t) mtp_n_pos) {
+        return nullptr;
+    }
+    return mtp_logits_buf.data() + (size_t)((int64_t)i * mtp_n_drafts * mtp_n_vocab);
 }
 
 int64_t llama_context::output_resolve_row(int32_t i) const {
@@ -1833,11 +1847,13 @@ int llama_context::decode(const llama_batch & batch_inp) {
         // with n_outputs=1 and ubatch.n_tokens=12, mtp_n_tokens = 12*k, and
         // we must divide by 12, not 1.
         //
-        // Consumers of llama_get_mtp_logits always want forward drafts from
-        // the LAST batch position — for Plan A's spec batch [T, D1..Dk] that's
-        // position k (the final draft slot), predicting tokens beyond the
-        // committed bonus. Extract only the last-position's k rows into a
-        // contiguous [mtp_n_vocab * k] buffer.
+        // Retain MTP logits for ALL batch positions so MTP-IR's intermediate
+        // rollback can read drafts at the j_mismatch position (the last
+        // accepted token) after a partial reject. The full t_logits_mtp tensor
+        // shape is [n_vocab, n_rollout * n_pos], with rollout iterations
+        // concatenated along the position axis (iteration-major). Rearrange
+        // into position-major layout so get_mtp_logits_ith(pos) returns a
+        // contiguous [n_drafts][n_vocab] chunk for that position.
         if (res->t_logits_mtp != nullptr && ubatch.n_tokens > 0) {
             ggml_backend_t backend_mtp = ggml_backend_sched_get_tensor_backend(sched.get(), res->t_logits_mtp);
             if (backend_mtp != nullptr) {
@@ -1852,25 +1868,31 @@ int llama_context::decode(const llama_batch & batch_inp) {
                     n_rollout = 1;
                 }
 
-                // First copy the full stacked tensor to a temporary host buffer.
+                // Download the full stacked tensor to host.
                 std::vector<float> full_buf((size_t)(mtp_n_vocab * mtp_n_tokens));
                 ggml_backend_tensor_get_async(backend_mtp, res->t_logits_mtp,
                     full_buf.data(), 0, mtp_n_vocab * mtp_n_tokens * sizeof(float));
                 ggml_backend_sched_synchronize(sched.get());
 
-                // Gather the last batch position's rows across all iterations.
-                mtp_logits_buf.resize((size_t)(mtp_n_vocab * n_rollout));
-                const int64_t last_pos = n_pos - 1;
-                for (int64_t k = 0; k < n_rollout; k++) {
-                    const int64_t src_row = k * n_pos + last_pos;
-                    std::memcpy(
-                        mtp_logits_buf.data() + (size_t)(k * mtp_n_vocab),
-                        full_buf.data() + (size_t)(src_row * mtp_n_vocab),
-                        (size_t)(mtp_n_vocab * sizeof(float)));
+                // Rearrange from iteration-major [k * n_pos + pos] to
+                // position-major [pos * n_rollout + k]. Callers of
+                // get_mtp_logits_ith(pos) read n_drafts consecutive rows of
+                // n_vocab floats, matching the old get_mtp_logits() layout.
+                mtp_logits_buf.resize((size_t)(mtp_n_vocab * n_rollout * n_pos));
+                for (int64_t pos = 0; pos < n_pos; pos++) {
+                    for (int64_t k = 0; k < n_rollout; k++) {
+                        const int64_t src_row = k * n_pos + pos;
+                        const int64_t dst_row = pos * n_rollout + k;
+                        std::memcpy(
+                            mtp_logits_buf.data() + (size_t)(dst_row * mtp_n_vocab),
+                            full_buf.data() + (size_t)(src_row * mtp_n_vocab),
+                            (size_t)(mtp_n_vocab * sizeof(float)));
+                    }
                 }
                 mtp_logits_valid = true;
                 this->mtp_n_vocab  = mtp_n_vocab;
                 this->mtp_n_drafts = n_rollout;
+                this->mtp_n_pos    = n_pos;
             }
         } else {
             mtp_logits_valid = false;
@@ -3181,6 +3203,12 @@ float * llama_get_mtp_logits(llama_context * ctx) {
     return ctx->get_mtp_logits();
 }
 
+float * llama_get_mtp_logits_ith(llama_context * ctx, int32_t i) {
+    ctx->synchronize();
+
+    return ctx->get_mtp_logits_ith(i);
+}
+
 int64_t llama_get_mtp_n_vocab(llama_context * ctx) {
     return ctx->get_mtp_n_vocab();
 }
@@ -3389,6 +3417,237 @@ llama_pos llama_memory_seq_pos_max(
     }
 
     return mem->seq_pos_max(seq_id);
+}
+
+// Recurrent state snapshot API — dispatch to hybrid or recurrent memory
+
+int32_t llama_memory_snapshot_create(llama_memory_t mem, llama_seq_id seq_id) {
+    if (!mem) { return -1; }
+    if (auto * hybrid = dynamic_cast<llama_memory_hybrid *>(mem)) {
+        return hybrid->snapshot_create(seq_id);
+    }
+    if (auto * recur = dynamic_cast<llama_memory_recurrent *>(mem)) {
+        return recur->snapshot_create(seq_id);
+    }
+    return -1;
+}
+
+bool llama_memory_snapshot_restore(llama_memory_t mem, llama_seq_id seq_id, int32_t snap_cell) {
+    if (!mem) { return false; }
+    if (auto * hybrid = dynamic_cast<llama_memory_hybrid *>(mem)) {
+        return hybrid->snapshot_restore(seq_id, snap_cell);
+    }
+    if (auto * recur = dynamic_cast<llama_memory_recurrent *>(mem)) {
+        return recur->snapshot_restore(seq_id, snap_cell);
+    }
+    return false;
+}
+
+void llama_memory_snapshot_free(llama_memory_t mem, llama_seq_id seq_id, int32_t snap_cell) {
+    if (!mem) { return; }
+    if (auto * hybrid = dynamic_cast<llama_memory_hybrid *>(mem)) {
+        hybrid->snapshot_free(seq_id, snap_cell);
+        return;
+    }
+    if (auto * recur = dynamic_cast<llama_memory_recurrent *>(mem)) {
+        recur->snapshot_free(seq_id, snap_cell);
+    }
+}
+
+bool llama_context::rollback_delta_net_state(int32_t token_idx, llama_seq_id seq_id, llama_pos target_pos) {
+    auto * res = gf_res_prev.get();
+    if (!res || res->delta_net_intermediates.empty()) {
+        LLAMA_LOG_WARN("%s: no delta-net intermediates available\n", __func__);
+        return false;
+    }
+
+    // Synchronize the scheduler to ensure all compute is done before reading.
+    ggml_backend_sched_synchronize(sched.get());
+
+    LLAMA_LOG_DEBUG("%s: %zu intermediate entries, token_idx=%d\n",
+        __func__, res->delta_net_intermediates.size(), token_idx);
+
+    for (const auto & info : res->delta_net_intermediates) {
+        if (token_idx < 0 || token_idx >= (int32_t)info.n_tokens) {
+            LLAMA_LOG_ERROR("%s: token_idx %d out of range [0, %" PRId64 ")\n",
+                __func__, token_idx, info.n_tokens);
+            return false;
+        }
+
+        // --- Delta-net state rollback ---
+        const int64_t n_embd_s        = info.S_v * info.S_v * info.H_v;
+        const int64_t state_copy_size  = n_embd_s * info.n_seqs;
+        const int64_t output_size      = info.S_v * info.H_v * info.n_tokens * info.n_seqs;
+
+        const size_t src_offset = (size_t)(output_size + (int64_t)token_idx * state_copy_size) * sizeof(float);
+        const size_t copy_bytes = (size_t)state_copy_size * sizeof(float);
+
+        std::vector<float> buf(state_copy_size);
+        ggml_backend_tensor_get(info.result, buf.data(), src_offset, copy_bytes);
+
+        const size_t dst_offset = (size_t)(info.kv_head * n_embd_s) * sizeof(float);
+        ggml_backend_tensor_set(info.cache_s_l, buf.data(), dst_offset, copy_bytes);
+
+        // --- Conv state rollback ---
+        // conv_input: [total_cols, channels, seqs]  (total_cols = d_conv-1 + n_tokens)
+        // Intermediate conv state after token_idx = columns [token_idx+1 .. token_idx+d_conv-1]
+        // Cache layout: [(d_conv-1)*channels, seqs] contiguous per cell
+        if (info.conv_input && info.conv_states_all && info.conv_input->buffer) {
+            const int64_t d_conv_m1   = info.d_conv - 1;
+            const int64_t total_cols  = info.conv_input->ne[0];
+            const int64_t n_conv_cell = d_conv_m1 * info.conv_channels;
+
+            // Read the entire conv_input to host
+            const size_t ci_bytes = ggml_nbytes(info.conv_input);
+            const size_t ci_nelems = ggml_nelements(info.conv_input);
+            std::vector<float> ci(ci_nelems);
+            ggml_backend_tensor_get(info.conv_input, ci.data(), 0, ci_bytes);
+
+            // (conv data verified non-zero via sum check during development)
+
+            // Build the cache-layout conv state for the intermediate at token_idx.
+            // conv_input memory: ci[s * channels * total_cols + ch * total_cols + col]
+            // cache memory:      cache[s * n_conv_cell + ch * d_conv_m1 + c]
+            std::vector<float> conv_cache(n_conv_cell * info.n_seqs);
+            for (int64_t s = 0; s < info.n_seqs; s++) {
+                for (int64_t ch = 0; ch < info.conv_channels; ch++) {
+                    for (int64_t c = 0; c < d_conv_m1; c++) {
+                        const int64_t col = token_idx + 1 + c;
+                        const size_t ci_idx = s * info.conv_channels * total_cols + ch * total_cols + col;
+                        const size_t cc_idx = s * n_conv_cell + ch * d_conv_m1 + c;
+                        conv_cache[cc_idx] = ci[ci_idx];
+                    }
+                }
+            }
+
+            // Write to the conv cache at kv_head
+            const size_t conv_dst_off = (size_t)(info.kv_head * n_conv_cell) * sizeof(float);
+            const size_t conv_dst_bytes = (size_t)(n_conv_cell * info.n_seqs) * sizeof(float);
+            ggml_backend_tensor_set(info.conv_states_all, conv_cache.data(), conv_dst_off, conv_dst_bytes);
+        }
+    }
+
+    // Update the recurrent cell's position metadata so that seq_rm won't
+    // trigger the checkpoint-search path (which fails with rs_per_seq=1).
+    if (memory) {
+        if (auto * hybrid = dynamic_cast<llama_memory_hybrid *>(memory.get())) {
+            hybrid->set_tail_pos(seq_id, target_pos);
+        } else if (auto * recur = dynamic_cast<llama_memory_recurrent *>(memory.get())) {
+            recur->set_tail_pos(seq_id, target_pos);
+        }
+    }
+
+    return true;
+}
+
+bool llama_rollback_delta_net_state(llama_context * ctx, int32_t token_idx, llama_seq_id seq_id, llama_pos target_pos) {
+    if (!ctx) { return false; }
+    return ctx->rollback_delta_net_state(token_idx, seq_id, target_pos);
+}
+
+// Helper: get the recurrent memory from the context (hybrid or pure recurrent).
+static llama_memory_recurrent * get_recurrent_mem(llama_memory_i * mem) {
+    if (auto * hybrid = dynamic_cast<llama_memory_hybrid *>(mem)) {
+        // Access mem_recr via the set_tail_pos path — but we need the pointer.
+        // Actually hybrid has a public accessor we can use:
+        return nullptr; // will use the snapshot_create path's mem_recr
+    }
+    return dynamic_cast<llama_memory_recurrent *>(mem);
+}
+
+size_t llama_context::recurrent_state_size(llama_seq_id seq_id) const {
+    GGML_UNUSED(seq_id);
+    llama_memory_recurrent * recr = nullptr;
+    if (auto * hybrid = dynamic_cast<llama_memory_hybrid *>(memory.get())) {
+        // For hybrid, each recurrent layer has r_l and s_l tensors
+        // We need to get at them through the hybrid's mem_recr.
+        // Use the public snapshot API to measure — it's the same set of tensors.
+        // Actually, just use state_seq_get_size_ext which handles this.
+        return llama_state_seq_get_size_ext(const_cast<llama_context*>(this), seq_id,
+            LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
+    }
+    recr = dynamic_cast<llama_memory_recurrent *>(memory.get());
+    if (!recr) return 0;
+
+    // Sum up all r_l and s_l per-cell sizes.
+    size_t total = 0;
+    for (const auto & r : recr->r_l) {
+        total += ggml_row_size(r->type, r->ne[0]);
+    }
+    for (const auto & s : recr->s_l) {
+        total += ggml_row_size(s->type, s->ne[0]);
+    }
+    return total;
+}
+
+size_t llama_context::save_recurrent_state(llama_seq_id seq_id, uint8_t * dst, size_t dst_size) {
+    // Find the cell index for this sequence.
+    llama_memory_recurrent * recr = nullptr;
+    if (auto * hybrid = dynamic_cast<llama_memory_hybrid *>(memory.get())) {
+        // Use the serialization path for hybrid (fast enough, correct).
+        return state_seq_get_data(seq_id, dst, dst_size, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
+    }
+    recr = dynamic_cast<llama_memory_recurrent *>(memory.get());
+    if (!recr) return 0;
+
+    if (seq_id < 0 || seq_id >= (int32_t)recr->cells.size()) return 0;
+    const int32_t tail_id = recr->cells[seq_id].tail;
+    if (tail_id < 0) return 0;
+
+    // Read r_l and s_l tensors for this cell.
+    uint8_t * p = dst;
+    for (const auto & r : recr->r_l) {
+        const size_t row_bytes = ggml_row_size(r->type, r->ne[0]);
+        const size_t offset = (size_t)tail_id * row_bytes;
+        ggml_backend_tensor_get(r, p, offset, row_bytes);
+        p += row_bytes;
+    }
+    for (const auto & s : recr->s_l) {
+        const size_t row_bytes = ggml_row_size(s->type, s->ne[0]);
+        const size_t offset = (size_t)tail_id * row_bytes;
+        ggml_backend_tensor_get(s, p, offset, row_bytes);
+        p += row_bytes;
+    }
+    return (size_t)(p - dst);
+}
+
+size_t llama_context::restore_recurrent_state(llama_seq_id seq_id, const uint8_t * src, size_t src_size) {
+    llama_memory_recurrent * recr = nullptr;
+    if (auto * hybrid = dynamic_cast<llama_memory_hybrid *>(memory.get())) {
+        return state_seq_set_data(seq_id, src, src_size, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
+    }
+    recr = dynamic_cast<llama_memory_recurrent *>(memory.get());
+    if (!recr) return 0;
+
+    if (seq_id < 0 || seq_id >= (int32_t)recr->cells.size()) return 0;
+    const int32_t tail_id = recr->cells[seq_id].tail;
+    if (tail_id < 0) return 0;
+
+    const uint8_t * p = src;
+    for (const auto & r : recr->r_l) {
+        const size_t row_bytes = ggml_row_size(r->type, r->ne[0]);
+        const size_t offset = (size_t)tail_id * row_bytes;
+        ggml_backend_tensor_set(r, p, offset, row_bytes);
+        p += row_bytes;
+    }
+    for (const auto & s : recr->s_l) {
+        const size_t row_bytes = ggml_row_size(s->type, s->ne[0]);
+        const size_t offset = (size_t)tail_id * row_bytes;
+        ggml_backend_tensor_set(s, p, offset, row_bytes);
+        p += row_bytes;
+    }
+    return (size_t)(p - src);
+}
+
+// Public API wrappers
+size_t llama_save_recurrent_state(llama_context * ctx, llama_seq_id seq_id, uint8_t * dst, size_t dst_size) {
+    return ctx ? ctx->save_recurrent_state(seq_id, dst, dst_size) : 0;
+}
+size_t llama_restore_recurrent_state(llama_context * ctx, llama_seq_id seq_id, const uint8_t * src, size_t src_size) {
+    return ctx ? ctx->restore_recurrent_state(seq_id, src, src_size) : 0;
+}
+size_t llama_recurrent_state_size(llama_context * ctx, llama_seq_id seq_id) {
+    return ctx ? ctx->recurrent_state_size(seq_id) : 0;
 }
 
 bool llama_memory_can_shift(llama_memory_t mem) {

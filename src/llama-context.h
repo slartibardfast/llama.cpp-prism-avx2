@@ -75,8 +75,10 @@ struct llama_context {
     float * get_logits();
     float * get_logits_ith(int32_t i);
     float * get_mtp_logits();
+    float * get_mtp_logits_ith(int32_t i);
     int64_t get_mtp_n_vocab()  const { return mtp_n_vocab; }
     int64_t get_mtp_n_drafts() const { return mtp_n_drafts; }
+    int64_t get_mtp_n_pos()    const { return mtp_n_pos; }
 
     float * get_embeddings();
     float * get_embeddings_ith(int32_t i);
@@ -131,6 +133,21 @@ struct llama_context {
 
     int encode(const llama_batch & batch_inp);
     int decode(const llama_batch & batch_inp);
+
+    // Roll back delta-net recurrent state to the intermediate snapshot at
+    // token_idx (0-based within the last decoded batch). Reads per-token
+    // state from the compute buffer and writes it to the recurrent cache.
+    // Also updates the recurrent cell's position metadata to target_pos
+    // so that subsequent seq_rm calls work correctly.
+    // Valid only between decode() returning and the next decode() call.
+    bool rollback_delta_net_state(int32_t token_idx, llama_seq_id seq_id, llama_pos target_pos);
+
+    // Lightweight recurrent state snapshot: read/write ALL recurrent layers'
+    // state tensors (both r_l and s_l) directly from/to host memory.
+    // Much faster than llama_state_seq_get/set_data_ext (no serialization overhead).
+    size_t save_recurrent_state  (llama_seq_id seq_id, uint8_t * dst, size_t dst_size);
+    size_t restore_recurrent_state(llama_seq_id seq_id, const uint8_t * src, size_t src_size);
+    size_t recurrent_state_size  (llama_seq_id seq_id) const;
 
     //
     // state save/load
@@ -275,10 +292,15 @@ private:
     // Layout: [mtp_n_drafts][mtp_n_vocab]. mtp_n_drafts is the chained rollout count
     // (1 for a single-step MTP head, >1 if LLAMA_MTP_ROLLOUT or runtime config asked
     // for a chain). Consumers stride by mtp_n_vocab floats per draft.
+    // Layout: [mtp_n_pos][mtp_n_drafts][mtp_n_vocab]. Position-major so that
+    // get_mtp_logits_ith(pos) returns a contiguous n_drafts*n_vocab chunk.
+    // get_mtp_logits() (no position) returns the LAST position's chunk for
+    // backward compatibility with existing MTP-SEQ callers.
     std::vector<float> mtp_logits_buf;
     bool mtp_logits_valid = false;
     int64_t mtp_n_vocab  = 0;
     int64_t mtp_n_drafts = 0;
+    int64_t mtp_n_pos    = 0;
 
     // embeddings output (2-dimensional array: [n_outputs][n_embd])
     // populated only when pooling_type == LLAMA_POOLING_TYPE_NONE

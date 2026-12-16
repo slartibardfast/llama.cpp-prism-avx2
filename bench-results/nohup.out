@@ -1,0 +1,163 @@
+=== MTP Sequential Spec Decode Benchmark ===
+Start: 2026-04-15T22:38:09+00:00
+Baseline model: Qwen3.5-0.8B-Q8_0.gguf
+MTP model:      Qwen3.5-0.8B-Q8_0-MTP.gguf
+
+========== CPU TESTS (n=512, 3 reps) ==========
+--- cpu_noMTP [factual] ---
+  cpu_noMTP_factual_r1: wall=14821ms out=3238B no_mtp
+  cpu_noMTP_factual_r2: wall=14854ms out=3240B no_mtp
+  cpu_noMTP_factual_r3: wall=14760ms out=3238B no_mtp
+--- cpu_MTPk1 [factual] ---
+  cpu_MTPk1_factual_r1: wall=18781ms out=3247B accept=209/302(69%)
+  cpu_MTPk1_factual_r2: wall=18985ms out=3248B accept=209/302(69%)
+  cpu_MTPk1_factual_r3: wall=18865ms out=3246B accept=209/302(69%)
+--- cpu_MTPk2 [factual] ---
+  cpu_MTPk2_factual_r1: wall=18801ms out=3246B accept=209/302(69%)
+  cpu_MTPk2_factual_r2: wall=18910ms out=3248B accept=209/302(69%)
+  cpu_MTPk2_factual_r3: wall=18904ms out=3247B accept=209/302(69%)
+--- cpu_MTPk3 [factual] ---
+  cpu_MTPk3_factual_r1: wall=18928ms out=3248B accept=209/302(69%)
+  cpu_MTPk3_factual_r2: wall=18914ms out=3246B accept=209/302(69%)
+  cpu_MTPk3_factual_r3: wall=18861ms out=3246B accept=209/302(69%)
+  CORRECTNESS SKIP: CPU k=1 [factual] (no output extracted)
+  CORRECTNESS SKIP: CPU k=2 [factual] (no output extracted)
+  CORRECTNESS SKIP: CPU k=3 [factual] (no output extracted)
+--- cpu_noMTP [code] ---
+  cpu_noMTP_code_r1: wall=14718ms out=3018B no_mtp
+  cpu_noMTP_code_r2: wall=14794ms out=3018B no_mtp
+  cpu_noMTP_code_r3: wall=14836ms out=3020B no_mtp
+--- cpu_MTPk1 [code] ---
+  cpu_MTPk1_code_r1: wall=18927ms out=3026B accept=213/297(71%)
+  cpu_MTPk1_code_r2: wall=18920ms out=3028B accept=213/297(71%)
+  cpu_MTPk1_code_r3: wall=19039ms out=3027B accept=213/297(71%)
+--- cpu_MTPk2 [code] ---
+  cpu_MTPk2_code_r1: wall=19018ms out=3029B accept=213/297(71%)
+  cpu_MTPk2_code_r2: wall=18885ms out=3026B accept=213/297(71%)
+  cpu_MTPk2_code_r3: wall=18897ms out=3028B accept=213/297(71%)
+--- cpu_MTPk3 [code] ---
+  cpu_MTPk3_code_r1: wall=18930ms out=3028B accept=213/297(71%)
+  cpu_MTPk3_code_r2: wall=18880ms out=3028B accept=213/297(71%)
+  cpu_MTPk3_code_r3: wall=18794ms out=3026B accept=213/297(71%)
+  CORRECTNESS SKIP: CPU k=1 [code] (no output extracted)
+  CORRECTNESS SKIP: CPU k=2 [code] (no output extracted)
+  CORRECTNESS SKIP: CPU k=3 [code] (no output extracted)
+--- cpu_noMTP [creative] ---
+  cpu_noMTP_creative_r1: wall=14738ms out=3133B no_mtp
+  cpu_noMTP_creative_r2: wall=14804ms out=3133B no_mtp
+  cpu_noMTP_creative_r3: wall=14732ms out=3133B no_mtp
+--- cpu_MTPk1 [creative] ---
+  cpu_MTPk1_creative_r1: wall=18982ms out=3059B accept=205/305(67%)
+  cpu_MTPk1_creative_r2: wall=18893ms out=3059B accept=205/305(67%)
+  cpu_MTPk1_creative_r3: wall=18906ms out=3059B accept=205/305(67%)
+--- cpu_MTPk2 [creative] ---
+  cpu_MTPk2_creative_r1: wall=18941ms out=3061B accept=205/305(67%)
+  cpu_MTPk2_creative_r2: wall=18935ms out=3059B accept=205/305(67%)
+  cpu_MTPk2_creative_r3: wall=18973ms out=3061B accept=205/305(67%)
+--- cpu_MTPk3 [creative] ---
+  cpu_MTPk3_creative_r1: wall=18964ms out=3061B accept=205/305(67%)
+  cpu_MTPk3_creative_r2: wall=18952ms out=3061B accept=205/305(67%)
+  cpu_MTPk3_creative_r3: wall=18887ms out=3061B accept=205/305(67%)
+  CORRECTNESS SKIP: CPU k=1 [creative] (no output extracted)
+  CORRECTNESS SKIP: CPU k=2 [creative] (no output extracted)
+  CORRECTNESS SKIP: CPU k=3 [creative] (no output extracted)
+
+========== VULKAN 6800 XT TESTS (n=128, 2 reps) ==========
+--- 6800xt_noMTP [factual] ---
+  6800xt_noMTP_factual_r1: wall=1622ms out=1432B no_mtp
+  6800xt_noMTP_factual_r2: wall=1612ms out=1432B no_mtp
+--- 6800xt_MTPk1 [factual] ---
+  6800xt_MTPk1_factual_r1: wall=1894ms out=1438B accept=57/69(82%)
+  6800xt_MTPk1_factual_r2: wall=1895ms out=1438B accept=57/69(82%)
+--- 6800xt_MTPk2 [factual] ---
+  6800xt_MTPk2_factual_r1: wall=1895ms out=1438B accept=57/69(82%)
+  6800xt_MTPk2_factual_r2: wall=1895ms out=1438B accept=57/69(82%)
+--- 6800xt_MTPk3 [factual] ---
+  6800xt_MTPk3_factual_r1: wall=1894ms out=1438B accept=57/69(82%)
+  6800xt_MTPk3_factual_r2: wall=1895ms out=1438B accept=57/69(82%)
+  CORRECTNESS SKIP: 6800XT k=1 [factual] (no output extracted)
+  CORRECTNESS SKIP: 6800XT k=2 [factual] (no output extracted)
+  CORRECTNESS SKIP: 6800XT k=3 [factual] (no output extracted)
+--- 6800xt_noMTP [code] ---
+  6800xt_noMTP_code_r1: wall=1630ms out=1610B no_mtp
+  6800xt_noMTP_code_r2: wall=1628ms out=1610B no_mtp
+--- 6800xt_MTPk1 [code] ---
+  6800xt_MTPk1_code_r1: wall=1894ms out=1615B accept=50/76(65%)
+  6800xt_MTPk1_code_r2: wall=1895ms out=1615B accept=50/76(65%)
+--- 6800xt_MTPk2 [code] ---
+  6800xt_MTPk2_code_r1: wall=1894ms out=1615B accept=50/76(65%)
+  6800xt_MTPk2_code_r2: wall=1896ms out=1615B accept=50/76(65%)
+--- 6800xt_MTPk3 [code] ---
+  6800xt_MTPk3_code_r1: wall=1894ms out=1615B accept=50/76(65%)
+  6800xt_MTPk3_code_r2: wall=1895ms out=1615B accept=50/76(65%)
+  CORRECTNESS SKIP: 6800XT k=1 [code] (no output extracted)
+  CORRECTNESS SKIP: 6800XT k=2 [code] (no output extracted)
+  CORRECTNESS SKIP: 6800XT k=3 [code] (no output extracted)
+--- 6800xt_noMTP [creative] ---
+  6800xt_noMTP_creative_r1: wall=1630ms out=1555B no_mtp
+  6800xt_noMTP_creative_r2: wall=1612ms out=1555B no_mtp
+--- 6800xt_MTPk1 [creative] ---
+  6800xt_MTPk1_creative_r1: wall=1910ms out=1561B accept=50/77(64%)
+  6800xt_MTPk1_creative_r2: wall=1895ms out=1561B accept=50/77(64%)
+--- 6800xt_MTPk2 [creative] ---
+  6800xt_MTPk2_creative_r1: wall=1893ms out=1561B accept=50/77(64%)
+  6800xt_MTPk2_creative_r2: wall=1895ms out=1561B accept=50/77(64%)
+--- 6800xt_MTPk3 [creative] ---
+  6800xt_MTPk3_creative_r1: wall=1893ms out=1561B accept=50/77(64%)
+  6800xt_MTPk3_creative_r2: wall=1895ms out=1561B accept=50/77(64%)
+  CORRECTNESS SKIP: 6800XT k=1 [creative] (no output extracted)
+  CORRECTNESS SKIP: 6800XT k=2 [creative] (no output extracted)
+  CORRECTNESS SKIP: 6800XT k=3 [creative] (no output extracted)
+
+========== VULKAN VEGA TESTS (n=128, 2 reps) ==========
+--- vega_noMTP [factual] ---
+  vega_noMTP_factual_r1: wall=2362ms out=1440B no_mtp
+  vega_noMTP_factual_r2: wall=2362ms out=1440B no_mtp
+--- vega_MTPk1 [factual] ---
+  vega_MTPk1_factual_r1: wall=2728ms out=1446B accept=57/69(82%)
+  vega_MTPk1_factual_r2: wall=3113ms out=1452B accept=57/69(82%)
+--- vega_MTPk2 [factual] ---
+  vega_MTPk2_factual_r1: wall=3111ms out=1452B accept=57/69(82%)
+  vega_MTPk2_factual_r2: wall=3112ms out=1452B accept=57/69(82%)
+--- vega_MTPk3 [factual] ---
+  vega_MTPk3_factual_r1: wall=3095ms out=1452B accept=57/69(82%)
+  vega_MTPk3_factual_r2: wall=3130ms out=1452B accept=57/69(82%)
+  CORRECTNESS SKIP: Vega k=1 [factual] (no output extracted)
+  CORRECTNESS SKIP: Vega k=2 [factual] (no output extracted)
+  CORRECTNESS SKIP: Vega k=3 [factual] (no output extracted)
+--- vega_noMTP [code] ---
+  vega_noMTP_code_r1: wall=2347ms out=1631B no_mtp
+  vega_noMTP_code_r2: wall=2362ms out=1631B no_mtp
+--- vega_MTPk1 [code] ---
+  vega_MTPk1_code_r1: wall=2761ms out=1637B accept=51/76(67%)
+  vega_MTPk1_code_r2: wall=3130ms out=1643B accept=51/76(67%)
+--- vega_MTPk2 [code] ---
+  vega_MTPk2_code_r1: wall=3111ms out=1643B accept=51/76(67%)
+  vega_MTPk2_code_r2: wall=3130ms out=1643B accept=51/76(67%)
+--- vega_MTPk3 [code] ---
+  vega_MTPk3_code_r1: wall=3111ms out=1643B accept=51/76(67%)
+  vega_MTPk3_code_r2: wall=3113ms out=1643B accept=51/76(67%)
+  CORRECTNESS SKIP: Vega k=1 [code] (no output extracted)
+  CORRECTNESS SKIP: Vega k=2 [code] (no output extracted)
+  CORRECTNESS SKIP: Vega k=3 [code] (no output extracted)
+--- vega_noMTP [creative] ---
+  vega_noMTP_creative_r1: wall=2347ms out=1551B no_mtp
+  vega_noMTP_creative_r2: wall=2363ms out=1551B no_mtp
+--- vega_MTPk1 [creative] ---
+  vega_MTPk1_creative_r1: wall=2745ms out=1557B accept=55/72(76%)
+  vega_MTPk1_creative_r2: wall=3113ms out=1563B accept=55/72(76%)
+--- vega_MTPk2 [creative] ---
+  vega_MTPk2_creative_r1: wall=3112ms out=1563B accept=55/72(76%)
+  vega_MTPk2_creative_r2: wall=3129ms out=1563B accept=55/72(76%)
+--- vega_MTPk3 [creative] ---
+  vega_MTPk3_creative_r1: wall=3112ms out=1563B accept=55/72(76%)
+  vega_MTPk3_creative_r2: wall=3130ms out=1565B accept=55/72(76%)
+  CORRECTNESS SKIP: Vega k=1 [creative] (no output extracted)
+  CORRECTNESS SKIP: Vega k=2 [creative] (no output extracted)
+  CORRECTNESS SKIP: Vega k=3 [creative] (no output extracted)
+
+=== COMPLETE ===
+End: 2026-04-15T22:50:47+00:00
+
+--- Correctness Summary ---
+PASS: 0  FAIL: 0  SKIP: 27

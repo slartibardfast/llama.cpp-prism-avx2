@@ -1,0 +1,72 @@
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=8340), decoding at pos 16
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=271), decoding at pos 18
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=13), decoding at pos 20
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=2972), decoding at pos 22
+[MTP-SEQ] draft 0/1 REJECTED (verified=53983, draft=722)
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=279), decoding at pos 25
+[MTP-SEQ] draft 0/1 REJECTED (verified=64700, draft=25)
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=198), decoding at pos 28
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=348), decoding at pos 30
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=5396), decoding at pos 32
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=328), decoding at pos 34
+[MTP-SEQ] draft 0/1 REJECTED (verified=6511, draft=561)
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=314), decoding at pos 37
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=369), decoding at pos 39
+[MTP-SEQ] draft 0/1 REJECTED (verified=198, draft=318)
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=262), decoding at pos 42
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=256), decoding at pos 44
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=25), decoding at pos 46
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=1156), decoding at pos 48
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=9859), decoding at pos 50
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=279), decoding at pos 52
+[MTP-SEQ] draft 0/1 REJECTED (verified=3177, draft=314)
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=314), decoding at pos 55
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=13), decoding at pos 57
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=262), decoding at pos 59
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=256), decoding at pos 61
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=25), decoding at pos 63
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=279), decoding at pos 65
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=13), decoding at pos 67
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=17), decoding at pos 69
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=220), decoding at pos 71
+[MTP-SEQ] draft 0/1 REJECTED (verified=84642, draft=27382)
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=30876), decoding at pos 74
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=198), decoding at pos 76
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=348), decoding at pos 78
+[MTP-SEQ] draft 0/1 REJECTED (verified=15380, draft=13702)
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=25), decoding at pos 81
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=369), decoding at pos 83
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=6511), decoding at pos 85
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=9338), decoding at pos 87
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=198), decoding at pos 89
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=348), decoding at pos 91
+[MTP-SEQ] draft 0/1 REJECTED (verified=35495, draft=21134)
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=25), decoding at pos 94
+[MTP-SEQ] draft 0/1 REJECTED (verified=369, draft=11)
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=279), decoding at pos 97
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=314), decoding at pos 99
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=13), decoding at pos 101
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=262), decoding at pos 103
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=256), decoding at pos 105
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=25), decoding at pos 107
+[MTP-SEQ] draft 0/1 REJECTED (verified=13, draft=11)
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=271), decoding at pos 110
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=13), decoding at pos 112
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=2972), decoding at pos 114
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=6134), decoding at pos 116
+[MTP-SEQ] draft 0/1 REJECTED (verified=64700, draft=318)
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=198), decoding at pos 119
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=348), decoding at pos 121
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=6916), decoding at pos 123
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=25), decoding at pos 125
+[MTP-SEQ] draft 0/1 REJECTED (verified=13, draft=11)
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=198), decoding at pos 128
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=348), decoding at pos 130
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=11906), decoding at pos 132
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=318), decoding at pos 134
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=694), decoding at pos 136
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=1590), decoding at pos 138
+[MTP-SEQ] draft 0/1 ACCEPTED (verified=424), decoding at pos 140
+llama_memory_breakdown_print: | memory breakdown [MiB]                 | total    free    self   model   context   compute    unaccounted |
+llama_memory_breakdown_print: |   - Vulkan0 (RX 6800 XT (RADV NAVI21)) | 16368 = 10671 + (5658 =   784 +    3603 +    1271) +          37 |
+llama_memory_breakdown_print: |   - Host                               |                   514 =     0 +       0 +     514                |

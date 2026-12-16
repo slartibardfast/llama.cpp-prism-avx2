@@ -681,6 +681,26 @@ public:
     ggml_tensor * t_logits_mtp  = nullptr; // [n_vocab, n_tokens] draft logits from MTP head
     ggml_tensor * t_embd_mtp    = nullptr; // [n_embd, n_tokens] hidden state from MTP head
 
+    // Per-layer intermediate state info for delta-net rollback (MTP-IR).
+    // Populated during graph build when emit_intermediates=true (multi-token batch).
+    // After compute, the result tensor's backend buffer holds per-token state
+    // snapshots that can be read and written to the cache for rollback.
+    struct delta_net_state_info {
+        ggml_tensor * result;          // gated_delta_net result (contains per-token states)
+        ggml_tensor * cache_s_l;       // ssm_states_all for this layer
+        int64_t       S_v;             // state row/col dimension
+        int64_t       H_v;             // number of v-heads
+        int64_t       n_tokens;        // tokens in the batch
+        int64_t       n_seqs;          // sequences
+        int64_t       kv_head;         // cache cell position written to
+        // Conv state rollback fields
+        ggml_tensor * conv_input;      // [d_conv-1+n_tokens, channels, seqs] (kept alive as graph output)
+        ggml_tensor * conv_states_all; // per-layer conv cache tensor
+        int64_t       d_conv;          // conv kernel size (window = d_conv-1)
+        int64_t       conv_channels;   // number of conv channels
+    };
+    std::vector<delta_net_state_info> delta_net_intermediates;
+
     std::map<llama_seq_id, ggml_tensor*> t_sampled_logits;
     std::map<llama_seq_id, ggml_tensor*> t_candidates;
     std::map<llama_seq_id, ggml_tensor*> t_sampled;

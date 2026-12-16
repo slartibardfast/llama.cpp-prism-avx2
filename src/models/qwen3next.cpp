@@ -448,6 +448,39 @@ ggml_tensor * llm_build_qwen3next::build_layer_attn_linear(
                 ggml_view_1d(ctx0, ssm_states_all, hparams.n_embd_s() * n_seqs,
                     kv_head * hparams.n_embd_s() * ggml_element_size(ssm_states_all))));
 
+    // Store intermediate state info for MTP-IR rollback (see qwen35.cpp).
+    if (n_seq_tokens > 1 && new_state->src[0] != nullptr &&
+            new_state->src[0]->op == GGML_OP_GATED_DELTA_NET) {
+        ggml_tensor * conv_input_keep = ggml_cpy(ctx0, conv_input,
+            ggml_new_tensor_3d(ctx0, conv_input->type,
+                conv_input->ne[0], conv_input->ne[1], conv_input->ne[2]));
+        ggml_set_name(conv_input_keep, "conv_input_keep");
+        ggml_build_forward_expand(gf, conv_input_keep);
+
+        // Persist the gated_delta_net result so per-token intermediate state
+        // survives scheduler buffer reclamation (same pattern as conv_input_keep).
+        ggml_tensor * dn_result = new_state->src[0];
+        ggml_tensor * dn_result_keep = ggml_cpy(ctx0, dn_result,
+            ggml_new_tensor_2d(ctx0, dn_result->type,
+                dn_result->ne[0], dn_result->ne[1]));
+        ggml_set_name(dn_result_keep, "dn_result_keep");
+        ggml_build_forward_expand(gf, dn_result_keep);
+
+        res->delta_net_intermediates.push_back({
+            dn_result_keep,
+            ssm_states_all,
+            head_v_dim,
+            num_v_heads,
+            n_seq_tokens,
+            n_seqs,
+            (int64_t)kv_head,
+            conv_input_keep,
+            conv_states_all,
+            conv_kernel_size,
+            conv_channels,
+        });
+    }
+
     // z: [head_dim, n_heads, n_tokens, n_seqs] -> [n_heads * n_tokens * n_seqs, head_dim]
     ggml_tensor * z_2d = ggml_reshape_4d(ctx0, z, head_v_dim, num_v_heads, n_seq_tokens, n_seqs);
 

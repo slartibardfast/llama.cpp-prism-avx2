@@ -1,0 +1,39 @@
+
+Loading model... |-\|/-\|/-\| 
+
+
+▄▄ ▄▄
+██ ██
+██ ██  ▀▀█▄ ███▄███▄  ▀▀█▄    ▄████ ████▄ ████▄
+██ ██ ▄█▀██ ██ ██ ██ ▄█▀██    ██    ██ ██ ██ ██
+██ ██ ▀█▄██ ██ ██ ██ ▀█▄██ ██ ▀████ ████▀ ████▀
+                                    ██    ██
+                                    ▀▀    ▀▀
+
+build      : b9081-6f157e423
+model      : Qwen3.5-0.8B-Q8_0-MTP.gguf
+modalities : text
+
+available commands:
+  /exit or Ctrl+C     stop or exit
+  /regen              regenerate the last response
+  /clear              clear the chat history
+  /read <file>        add a text file
+  /glob <pattern>     add text files using globbing pattern
+
+
+> Once upon a time in a faraway kingdom there lived a dragon who
+
+| [Start thinking]
+Here's a thinking process that leads to the suggested completion:
+
+1.  **Analyze the Request:**
+    *   **Topic:** A dragon in a faraway kingdom.
+    *   **Format:** "Once upon a time..." (classic fairy tale opening).
+    *   **Task:** Complete the sentence or provide a continuation that fits the tone and context.
+    *   **Constraint:** The user provided the start of the sentence ("Once upon a time in a faraway kingdom there lived a dragon who").
+    *   **Goal:** Create a coherent, engaging, and imaginative story or description that fits
+
+[ Prompt: 680.9 t/s | Generation: 209.3 t/s ]
+
+Exiting...

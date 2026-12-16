@@ -10688,9 +10688,11 @@ static void ggml_compute_forward_gated_delta_net_one_chunk(
 
     float * delta = (float *)params->wdata + ith * scratch_per_thread + CACHE_LINE_SIZE_F32;
 
-    // output layout: [attn_scores | new_states]
+    // output layout: [attn_scores | states]
     // attn_scores: S_v * H * n_tokens * n_seqs floats
-    // new_states:  S_v * S_v * H * n_seqs floats
+    // states: S_v * S_v * H * n_seqs floats (normal)
+    //      or S_v * S_v * H * n_seqs * n_tokens floats (emit_intermediates=1)
+    const int32_t emit_intermediates = dst->op_params[0];
     const int64_t attn_score_elems = S_v * H * n_tokens * n_seqs;
     float * attn_out_base  = (float *)dst->data;
     float * state_out_base = (float *)dst->data + attn_score_elems;
@@ -10714,9 +10716,17 @@ static void ggml_compute_forward_gated_delta_net_one_chunk(
         const int64_t iq3 = iv3 / rq3;
         const int64_t ik3 = iv3 / rk3;
 
-        float * s_out = state_out_base + (iv3 * H + iv1) * S_v * S_v;
+        // When emit_intermediates=1, use the last token's slot as the working buffer
+        // so earlier slots aren't overwritten by subsequent in-place state updates.
+        const int64_t state_stride = S_v * S_v * H * n_seqs;  // elements between per-token state copies
+        float * s_out;
+        if (emit_intermediates) {
+            s_out = state_out_base + (n_tokens - 1) * state_stride + (iv3 * H + iv1) * S_v * S_v;
+        } else {
+            s_out = state_out_base + (iv3 * H + iv1) * S_v * S_v;
+        }
 
-        // copy input state into output buffer and operate in-place
+        // copy input state into working buffer and operate in-place
         const float * s_in = state_in_base + (iv3 * H + iv1) * S_v * S_v;
         memcpy(s_out, s_in, S_v * S_v * sizeof(float));
 
@@ -10764,6 +10774,13 @@ static void ggml_compute_forward_gated_delta_net_one_chunk(
                 float sum = 0.0f;
                 ggml_vec_dot_f32(S_v, &sum, 0, &s_out[j * S_v], 0, q_d, 0, 1);
                 attn_data[j] = sum * scale;
+            }
+
+            // Write per-token intermediate state snapshot for MTP rollback
+            if (emit_intermediates) {
+                const int64_t state_stride = S_v * S_v * H * n_seqs;
+                float * s_dst = state_out_base + t * state_stride + (iv3 * H + iv1) * S_v * S_v;
+                memcpy(s_dst, s_out, S_v * S_v * sizeof(float));
             }
 
             attn_data += S_v * H; // advance to next token

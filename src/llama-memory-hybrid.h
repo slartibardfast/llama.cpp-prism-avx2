@@ -83,6 +83,15 @@ public:
     llama_kv_cache * get_mem_attn() const;
     llama_memory_recurrent * get_mem_recr() const;
 
+    // Lightweight recurrent state snapshot for speculative decode rollback.
+    // Delegates to mem_recr->snapshot_create/restore/free.
+    int32_t snapshot_create (llama_seq_id seq_id);
+    bool    snapshot_restore(llama_seq_id seq_id, int32_t snap_cell);
+    void    snapshot_free   (llama_seq_id seq_id, int32_t snap_cell);
+
+    // Set recurrent cell position for intermediate-state rollback.
+    void set_tail_pos(llama_seq_id seq_id, llama_pos pos);
+
 private:
     const llama_hparams & hparams;
 

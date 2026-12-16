@@ -8771,8 +8771,6 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params, 
                         // For MTP: need room for active cell + checkpoint cells.
                         // With size=4: active(1) + checkpoint(1) + room(2) ensures
                         // can_checkpoint (used < size*0.9 = 3.6) can fire even with 3 cells in use.
-                        // No checkpoint overhead — rs_size = 1 per sequence.
-                        // MTP uses single-batch decode without recurrent state rollback.
                         const uint32_t rs_per_seq = 1;
                         const uint32_t rs_size = std::max((uint32_t) 1, cparams.n_seq_max * rs_per_seq);
 

@@ -23,20 +23,45 @@ float turbo_kv_sign(uint idx) {
     return (h & 1u) != 0 ? 1.0 : -1.0;
 }
 
+// Shared memory for stride-32 FWHT stage.
+// subgroupShuffleXor(val, 32) on wave64 AMD compiles to v_permlane64_b32
+// which produces garbled output. LDS swap is correct on all hardware.
+// Layout: [subgroup_id * subgroup_size * 2 + lane] for val0/val1 packed.
+shared float fwht_tmp[gl_WorkGroupSize.x * 2];
+
 // Subgroup-cooperative Walsh-Hadamard butterfly (7 stages for dim=128).
 // Each thread holds val0 = data[tid] and val1 = data[tid+64].
-// Stages 0-5: cross-thread via subgroupShuffleXor (strides 1-32).
+// Stages 0-4: cross-thread via subgroupShuffleXor (strides 1-16, DPP path).
+// Stage 5: stride 32 via shared memory (avoids buggy v_permlane64 on AMD).
 // Stage 6: thread-local swap (stride 64).
 void turbo_kv_fwht(inout float val0, inout float val1, uint tid) {
-    [[unroll]] for (uint s = 1u; s <= 32u; s <<= 1) {
-        float p0 = subgroupShuffleXor(val0, s);
-        float p1 = subgroupShuffleXor(val1, s);
-        if ((tid & s) == 0) { val0 += p0; val1 += p1; }
-        else                { val0 = p0 - val0; val1 = p1 - val1; }
+    // Strides 1-16: subgroupShuffleXor compiles to ds_swizzle_b32 (correct)
+    [[unroll]] for (uint s = 1u; s <= 16u; s <<= 1) {
+        float other0 = subgroupShuffleXor(val0, s);
+        float other1 = subgroupShuffleXor(val1, s);
+        float sum0 = val0 + other0, sum1 = val1 + other1;
+        float dif0 = other0 - val0, dif1 = other1 - val1;
+        val0 = ((tid & s) != 0u) ? dif0 : sum0;
+        val1 = ((tid & s) != 0u) ? dif1 : sum1;
     }
-    float t = val0;
-    val0 = val0 + val1;
-    val1 = t - val1;
+    // Stride 32: shared memory swap (avoids buggy v_permlane64 path on AMD)
+    {
+        uint base = gl_SubgroupID * gl_SubgroupSize * 2;
+        uint sid = gl_SubgroupInvocationID;
+        fwht_tmp[base + sid]                   = val0;
+        fwht_tmp[base + gl_SubgroupSize + sid] = val1;
+        subgroupMemoryBarrierShared();
+        float other0 = fwht_tmp[base + (sid ^ 32u)];
+        float other1 = fwht_tmp[base + gl_SubgroupSize + (sid ^ 32u)];
+        float sum0 = val0 + other0, sum1 = val1 + other1;
+        float dif0 = other0 - val0, dif1 = other1 - val1;
+        val0 = ((tid & 32u) != 0u) ? dif0 : sum0;
+        val1 = ((tid & 32u) != 0u) ? dif1 : sum1;
+    }
+    // Stage 6: thread-local swap (stride 64)
+    float t0 = val0, t1 = val1;
+    val0 = t0 + t1;
+    val1 = t0 - t1;
 }
 
 // Inverse RHT: butterfly → normalize → sign_flip → scale

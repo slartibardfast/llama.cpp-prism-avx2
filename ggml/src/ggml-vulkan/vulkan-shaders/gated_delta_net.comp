@@ -31,6 +31,7 @@ layout(push_constant) uniform Parameters {
     uint sb1, sb2, sb3;
     uint neq1, rq3;
     float scale;
+    uint emit_intermediates;
 };
 
 layout(binding = 0) readonly  buffer QBuf     { FLOAT_TYPE data_q[];     };
@@ -160,10 +161,23 @@ void main() {
             data_dst[attn_off + col] = attn_col * scale;
         }
 
+        // Write per-token intermediate state for MTP rollback
+        if (emit_intermediates != 0) {
+            const uint state_stride = state_size * H * n_seqs;
+            const uint s_t_off = s_off + t * state_stride + state_base;
+            [[unroll]] for (uint r = 0; r < ROWS_PER_LANE; r++) {
+                data_dst[s_t_off + col * S_V + r * LANES_PER_COLUMN + lane] = s_shard[r];
+            }
+        }
+
         attn_off += S_V * H;
     }
 
-    [[unroll]] for (uint r = 0; r < ROWS_PER_LANE; r++) {
-        data_dst[s_off + state_base + col * S_V + r * LANES_PER_COLUMN + lane] = s_shard[r];
+    // Final state write (only when NOT emitting intermediates — the last
+    // intermediate slot already contains the final state).
+    if (emit_intermediates == 0) {
+        [[unroll]] for (uint r = 0; r < ROWS_PER_LANE; r++) {
+            data_dst[s_off + state_base + col * S_V + r * LANES_PER_COLUMN + lane] = s_shard[r];
+        }
     }
 }

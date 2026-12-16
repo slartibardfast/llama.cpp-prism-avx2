@@ -53,4 +53,7 @@ void common_speculative_print_stats(const common_speculative * spec);
 // producer in tools/server/server-context.cpp use this helper. Extracted
 // to avoid drift between the two code paths and to put all chained-rollout
 // awareness in one place.
-llama_tokens common_mtp_read_drafts(llama_context * ctx_tgt, int k_max);
+// pos: batch position to read MTP logits from (-1 = last, i.e. existing behaviour).
+// Non-negative values are used by MTP-IR on partial reject to draft from the
+// j_mismatch position instead of the last (rejected-draft) position.
+llama_tokens common_mtp_read_drafts(llama_context * ctx_tgt, int k_max, int pos = -1);

@@ -69,6 +69,17 @@ public:
     void copy_cell(int32_t i_src, int32_t i_dst);
     int  get_cell_count(llama_seq_id seq_id) const;
 
+    // lightweight snapshot for speculative decode rollback.
+    // Uses copy_cell() internally — much cheaper than state_write/state_read serialization.
+    int32_t snapshot_create (llama_seq_id seq_id);                       // returns snapshot cell index, or -1 on failure
+    bool    snapshot_restore(llama_seq_id seq_id, int32_t snap_cell);    // restores state from snapshot cell
+    void    snapshot_free   (llama_seq_id seq_id, int32_t snap_cell);    // releases the snapshot cell
+
+    // Set the tail cell's position for a sequence. Used by intermediate-state
+    // rollback to update position metadata BEFORE calling seq_rm, so the
+    // recurrent cache's partial-intersection checkpoint search is avoided.
+    void set_tail_pos(llama_seq_id seq_id, llama_pos pos);
+
     uint32_t head = 0; // the location where the batch will be placed in the cache (see find_slot())
     uint32_t size = 0; // total number of cells, shared across all sequences
     uint32_t used = 0; // used cells (i.e. at least one seq_id)

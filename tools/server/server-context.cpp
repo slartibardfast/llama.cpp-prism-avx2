@@ -158,14 +158,14 @@ struct server_slot {
     bool         mtp_pending     = false; // true when draft is in the batch awaiting verification
     bool         mtp_cooldown    = false; // skip MTP proposal for one iteration after draft processing
 
-    // Plan A 1-phase batched spec decode state (gated by LLAMA_MTP_PLAN_A=1).
+    // MTP-IR 1-phase batched spec decode state (gated by LLAMA_MTP_IR=1).
     // When active, the producer fills spec_drafts with up to k drafts from
-    // chained-rollout MTP output, the batching loop snapshots the recurrent
-    // state and emits [T_prev, D1..Dk] into the main batch, and the verifier
-    // samples verified[0..k], finds the first mismatch, commits accepted
-    // tokens + correction/bonus, and restores the snapshot on partial reject.
+    // chained-rollout MTP output, the batching loop emits [T_prev, D1..Dk]
+    // into the main batch, and the verifier samples verified[0..k], finds
+    // the first mismatch, commits accepted tokens + correction/bonus, and
+    // on partial reject rolls back recurrent/conv state from per-token
+    // intermediates captured during the batch decode.
     llama_tokens          spec_drafts;          // proposed drafts for this iter
-    std::vector<uint8_t>  spec_snap;            // recurrent-only state snapshot
     int                   spec_n_past_before = 0; // seq position before the spec batch
 
     // stats
@@ -203,7 +203,6 @@ struct server_slot {
         mtp_pending     = false;
         mtp_cooldown    = false;
         spec_drafts.clear();
-        spec_snap.clear();
         spec_n_past_before = 0;
         generated_tokens.clear();
         generated_token_probs.clear();
@@ -614,13 +613,26 @@ private:
 
     bool sleeping = false;
 
-    // Plan A 1-phase batched spec decode knobs. Gated by LLAMA_MTP_PLAN_A=1 so
-    // the existing inline 2-phase path remains the default until Plan A proves
-    // its throughput win on the byte-identical regression gate. plan_a_k_max
+    // MTP-IR 1-phase batched spec decode knobs. Gated by LLAMA_MTP_IR=1 so
+    // the existing inline 2-phase path remains the default until MTP-IR proves
+    // its throughput win on the byte-identical regression gate. mtp_ir_k_max
     // is the upper bound on drafts per iteration (the actual draft count is
     // min(k_max, n_drafts_available_from_mtp_rollout)).
-    bool plan_a_enabled = false;
-    int  plan_a_k_max   = 1;
+    bool mtp_ir_enabled = false;
+    int  mtp_ir_k_max   = 1;
+
+    // MTP sequential draft count for 2-phase path (hybrid/recurrent models).
+    // Controls how many draft tokens are generated and verified per iteration.
+    // Default 1 (same as original 2-phase). Override with LLAMA_MTP_K_MAX=N.
+    int  mtp_k_max      = 1;
+
+    // MTP batched decode: for k=1, verify-then-decode the accepted draft
+    // without an extra snapshot+rerun cycle. On reject, draft was never
+    // decoded so no rollback needed. Enable with LLAMA_MTP_BATCHED=1.
+    bool mtp_batched     = false;
+
+    // Runtime MTP disable for A/B baseline capture. LLAMA_MTP_DISABLE=1.
+    bool mtp_disabled    = false;
 
     void destroy() {
         llama_init.reset();
@@ -821,24 +833,42 @@ private:
             }
         }
 
-        // Plan A 1-phase batched spec decode opt-in.
-        //   LLAMA_MTP_PLAN_A=1   → activate 1-phase batched spec decode
-        //   LLAMA_MTP_PLAN_A_K=N → max drafts per iteration (defaults to the
+        // MTP-IR 1-phase batched spec decode opt-in.
+        //   LLAMA_MTP_IR=1   → activate 1-phase batched spec decode
+        //   LLAMA_MTP_IR_K=N → max drafts per iteration (defaults to the
         //                         graph's n_draft_rollout or 3 if unset)
-        // When plan_a_enabled is false, the inline 2-phase MTP path remains
+        // When mtp_ir_enabled is false, the inline 2-phase MTP path remains
         // active and behavior matches pre-Phase-4 exactly.
-        if (const char * e = getenv("LLAMA_MTP_PLAN_A")) {
-            plan_a_enabled = (std::atoi(e) != 0);
+        if (const char * e = getenv("LLAMA_MTP_IR")) {
+            mtp_ir_enabled = (std::atoi(e) != 0);
         }
-        if (plan_a_enabled) {
-            plan_a_k_max = 3;
-            if (const char * e = getenv("LLAMA_MTP_PLAN_A_K")) {
+        if (mtp_ir_enabled) {
+            mtp_ir_k_max = 3;
+            if (const char * e = getenv("LLAMA_MTP_IR_K")) {
                 const int v = std::atoi(e);
                 if (v > 0) {
-                    plan_a_k_max = v;
+                    mtp_ir_k_max = v;
                 }
             }
-            SRV_INF("Plan A 1-phase spec decode ENABLED, k_max=%d\n", plan_a_k_max);
+            SRV_INF("MTP-IR (intermediate rollback) 1-phase spec decode ENABLED, k_max=%d\n", mtp_ir_k_max);
+        }
+
+        // MTP sequential draft count (2-phase path)
+        if (const char * e = getenv("LLAMA_MTP_K_MAX")) {
+            const int v = std::atoi(e);
+            if (v > 0) {
+                mtp_k_max = v;
+            }
+        }
+
+        // MTP batched decode (verify-then-decode, no snapshot needed for k=1)
+        if (const char * e = getenv("LLAMA_MTP_BATCHED")) {
+            mtp_batched = (std::atoi(e) != 0);
+        }
+
+        // Runtime MTP disable for A/B baseline capture
+        if (const char * e = getenv("LLAMA_MTP_DISABLE")) {
+            mtp_disabled = (std::atoi(e) != 0);
         }
 
         // initialize slots
@@ -1298,36 +1328,41 @@ private:
     // context's most recent decode and stores drafts on the slot for the
     // next iteration's spec batch.
     //
-    //   plan_a_enabled = false (legacy 2-phase):
+    //   mtp_ir_enabled = false (legacy 2-phase):
     //     stores a single scalar draft in slot.mtp_draft_token; the 2-phase
     //     verifier below consumes it via common_sampler_sample equality.
     //
-    //   plan_a_enabled = true (Plan A 1-phase):
-    //     stores up to plan_a_k_max drafts in slot.spec_drafts; the batching
-    //     loop snapshots state and emits [T_prev, D1..Dk] into the main batch,
-    //     and the 1-phase verifier below samples verified[0..k], finds the
-    //     first mismatch, commits the accepted prefix + correction or bonus,
-    //     and restores the snapshot on partial reject.
-    void try_set_mtp_draft(server_slot & slot) {
+    //   mtp_ir_enabled = true (MTP-IR 1-phase):
+    //     stores up to mtp_ir_k_max drafts in slot.spec_drafts; the batching
+    //     loop emits [T_prev, D1..Dk] into the main batch, and the 1-phase
+    //     verifier below samples verified[0..k], finds the first mismatch,
+    //     commits the accepted prefix + correction or bonus, and on partial
+    //     reject rolls recurrent+conv state back via
+    //     llama_rollback_delta_net_state (reads per-token intermediates from
+    //     the persistent dn_result_keep / conv_input_keep tensors — no rerun).
+    void try_set_mtp_draft(server_slot & slot, int pos = -1) {
         slot.mtp_pending     = false;
         slot.mtp_draft_token = -1;
         slot.mtp_i_batch     = -1;
         slot.spec_drafts.clear();
-        slot.spec_snap.clear();
 
-        const int k_max = plan_a_enabled ? plan_a_k_max : 1;
-        llama_tokens drafts = common_mtp_read_drafts(ctx, k_max);
+        if (mtp_disabled) {
+            return;
+        }
+
+        const int k_max = mtp_ir_enabled ? mtp_ir_k_max : mtp_k_max;
+        // pos >= 0 is used by MTP-IR on partial reject: the draft for the
+        // next iteration should come from the MTP head's output at the
+        // j_mismatch position (last ACCEPTED token) — not the last batch
+        // position, which was conditioned on the rejected draft.
+        llama_tokens drafts = common_mtp_read_drafts(ctx, k_max, pos);
         if (drafts.empty()) {
             return;
         }
 
-        if (plan_a_enabled) {
-            slot.spec_drafts = std::move(drafts);
-            slot.mtp_pending = true;
-        } else {
-            slot.mtp_draft_token = drafts.front();
-            slot.mtp_pending     = true;
-        }
+        slot.spec_drafts = std::move(drafts);
+        slot.mtp_draft_token = slot.spec_drafts.front(); // backward compat
+        slot.mtp_pending = true;
     }
 
     bool process_token(completion_token_output & result, server_slot & slot) {
@@ -2214,51 +2249,33 @@ private:
                 (params_base.speculative.type == COMMON_SPECULATIVE_TYPE_MTP) &&
                 (llama_model_n_mtp_layers(model) > 0);
 
-            // Plan A 1-phase spec decode path: snapshot recurrent state, then
-            // emit [T_prev, D_1, ..., D_k] into the main batch as a single
-            // chunk. Only taken when plan_a_enabled, use_inline_mtp, and the
-            // producer filled slot.spec_drafts in the prior iteration.
-            bool plan_a_batch_built = false;
-            if (plan_a_enabled && use_inline_mtp && !slot.spec_drafts.empty()) {
-                const size_t snap_size = llama_state_seq_get_size_ext(
-                    ctx, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
-                if (snap_size > 0) {
-                    slot.spec_snap.resize(snap_size);
-                    const size_t got = llama_state_seq_get_data_ext(
-                        ctx, slot.spec_snap.data(), slot.spec_snap.size(),
-                        slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
-                    if (got == snap_size) {
-                        slot.spec_n_past_before = slot.prompt.n_tokens();
-                        slot.i_batch = batch.n_tokens;
+            // MTP-IR 1-phase spec decode path: emit [T_prev, D_1, ..., D_k]
+            // into the main batch. On partial reject, llama_rollback_delta_net_state
+            // reads per-token recurrent+conv state from the persistent dn_result_keep
+            // / conv_input_keep tensors in the graph output — no host snapshot,
+            // no rerun.
+            bool mtp_ir_batch_built = false;
+            if (mtp_ir_enabled && use_inline_mtp && !slot.spec_drafts.empty()) {
+                slot.spec_n_past_before = slot.prompt.n_tokens();
+                slot.i_batch = batch.n_tokens;
 
-                        common_batch_add(batch, slot.sampled,
-                            slot.prompt.tokens.pos_next(), { slot.id }, true);
-                        slot.prompt.tokens.push_back(slot.sampled);
+                common_batch_add(batch, slot.sampled,
+                    slot.prompt.tokens.pos_next(), { slot.id }, true);
+                slot.prompt.tokens.push_back(slot.sampled);
 
-                        for (llama_token d : slot.spec_drafts) {
-                            common_batch_add(batch, d,
-                                slot.prompt.tokens.pos_next(), { slot.id }, true);
-                            slot.prompt.tokens.push_back(d);
-                        }
-                        slot.n_draft_total += (int32_t) slot.spec_drafts.size();
-
-                        plan_a_batch_built = true;
-                        SLT_DBG(slot, "Plan A: spec batch [T_prev + %zu drafts] built at i_batch=%d\n",
-                                slot.spec_drafts.size(), slot.i_batch);
-                    } else {
-                        // Snapshot write didn't fully populate the buffer — bail
-                        // out of Plan A for this iteration and fall through to
-                        // the single-token path below.
-                        slot.spec_snap.clear();
-                        slot.spec_drafts.clear();
-                    }
-                } else {
-                    // Snapshot sizing failed — fall back to single-token path.
-                    slot.spec_drafts.clear();
+                for (llama_token d : slot.spec_drafts) {
+                    common_batch_add(batch, d,
+                        slot.prompt.tokens.pos_next(), { slot.id }, true);
+                    slot.prompt.tokens.push_back(d);
                 }
+                slot.n_draft_total += (int32_t) slot.spec_drafts.size();
+
+                mtp_ir_batch_built = true;
+                SLT_DBG(slot, "MTP-IR: spec batch [T_prev + %zu drafts] built at i_batch=%d\n",
+                        slot.spec_drafts.size(), slot.i_batch);
             }
 
-            if (plan_a_batch_built) {
+            if (mtp_ir_batch_built) {
                 // batch already populated above
             } else if (n_draft_max > 0 && !use_inline_mtp) {
                 // Standard speculative decoding for non-MTP models
@@ -2293,7 +2310,7 @@ private:
                     slot.drafted = std::move(draft);
                 }
             } else {
-                // no speculative decoding
+                // no speculative decoding (or sequential MTP — draft decoded later)
                 slot.i_batch = batch.n_tokens;
 
                 common_batch_add(batch, slot.sampled, slot.prompt.tokens.pos_next(), { slot.id }, true);
@@ -3015,26 +3032,24 @@ private:
 
                 const int tok_idx = slot.i_batch - i;
 
-                // --- Plan A 1-phase batched spec decode verifier ---
+                // --- MTP-IR verifier (intermediate-rollback spec decode) ---
                 // The batching loop emitted [T_prev, D_1..D_k] as a single
                 // contiguous block at positions tok_idx..tok_idx+k. Sample
-                // verified[0..k], find the first index where the draft
-                // doesn't match main's greedy/sample, commit the accepted
-                // prefix + correction (or all-k drafts + bonus on full
-                // accept), and restore the pre-spec snapshot on partial
-                // reject.
-                if (plan_a_enabled && !slot.spec_drafts.empty() && !slot.spec_snap.empty()) {
+                // verified[0..k], find the first mismatch, commit the accepted
+                // prefix + correction (or all-k + bonus on full accept).
+                //
+                // On partial reject, roll back delta-net state using per-token
+                // intermediates from the compute buffer — no snapshot or rerun.
+                if (mtp_ir_enabled && !slot.spec_drafts.empty()) {
                     const int k = (int) slot.spec_drafts.size();
 
-                    // Sample verified[0..k]. verified[j] at batch position
-                    // tok_idx+j is main's prediction for the token that
-                    // should live at position (pos_of_T_prev + 1 + j).
+                    // Sample verified[0..k] from the batch output.
                     std::vector<llama_token> verified(k + 1);
                     for (int j = 0; j <= k; j++) {
                         verified[j] = common_sampler_sample(slot.smpl.get(), ctx, tok_idx + j);
                     }
 
-                    // Find first mismatch in drafts[0..k-1] vs verified[0..k-1].
+                    // Find first mismatch.
                     int j_mismatch = k;
                     for (int j = 0; j < k; j++) {
                         if (verified[j] != slot.spec_drafts[j]) {
@@ -3052,76 +3067,31 @@ private:
                         metrics.on_prompt_eval(slot);
                     }
 
-                    // State-management: on partial reject, roll back to the
-                    // snapshot point and re-run the accepted prefix + the
-                    // correction token so state is coherent for next iter.
-                    // On full accept, state is already at the correct
-                    // position (after decoding T_prev + all k drafts).
                     if (j_mismatch < k) {
-                        fprintf(stderr, "[PLAN-A] partial reject j=%d/%d\n", j_mismatch, k);
-                        fflush(stderr);
+                        // Partial reject: roll back both delta-net and conv state
+                        // from per-token intermediates. No rerun needed.
+                        SLT_DBG(slot, "[MTP-IR] partial reject j=%d/%d\n", j_mismatch, k);
 
-                        // Restore recurrent state to pre-spec position
-                        const size_t nset = llama_state_seq_set_data_ext(
-                            ctx, slot.spec_snap.data(), slot.spec_snap.size(),
-                            slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
-                        if (nset != slot.spec_snap.size()) {
-                            SLT_WRN(slot, "Plan A snapshot restore failed: got %zu expected %zu\n",
-                                    nset, slot.spec_snap.size());
+                        const llama_pos target_pos = slot.spec_n_past_before + j_mismatch;
+                        if (!llama_rollback_delta_net_state(ctx, j_mismatch, slot.id, target_pos)) {
+                            SLT_WRN(slot, "MTP-IR intermediate rollback failed at token %d\n",
+                                    j_mismatch);
                         }
 
-                        // Trim KV cache past the snapshot position
+                        // Trim KV cache: keep accepted positions, remove rejected.
                         llama_memory_seq_rm(llama_get_memory(ctx), slot.id,
-                                            slot.spec_n_past_before, -1);
-
-                        // Also trim slot.prompt.tokens back to the snapshot point
-                        // (the batching loop pushed T_prev + k drafts; we keep
-                        // only the tokens we re-push below).
-                        slot.prompt.tokens.keep_first(slot.spec_n_past_before);
-
-                        // Re-run [T_prev, spec_drafts[0..j_mismatch-1]] as a
-                        // fresh batch. verified[j_mismatch] is NOT decoded
-                        // here — it stays as slot.sampled and will be fed by
-                        // the next iteration's batching loop at position
-                        // (spec_n_past_before + j_mismatch + 1). This keeps
-                        // the invariant "prompt.tokens.n_tokens() == KV
-                        // cache length" and avoids duplicating verified[j]
-                        // across two positions in the KV cache.
-                        //
-                        // MTP logits after this rerun come from position
-                        // (spec_n_past_before + j_mismatch) = the last
-                        // accepted draft's position. MTP iter 0 predicts
-                        // P+2 = (spec_n_past_before + j_mismatch + 2),
-                        // which is exactly D_1's position in the next iter's
-                        // spec batch (where slot.sampled=verified[j_mismatch]
-                        // will sit at spec_n_past_before + j_mismatch + 1).
-                        // So the rollout maps directly: drafts[j] = iter j.
-                        llama_batch rerun = llama_batch_init(j_mismatch + 1, 0, 1);
-                        common_batch_add(rerun, slot.sampled,
-                            slot.spec_n_past_before, { slot.id }, true);
-                        slot.prompt.tokens.push_back(slot.sampled);
-                        for (int j = 0; j < j_mismatch; j++) {
-                            common_batch_add(rerun, slot.spec_drafts[j],
-                                slot.spec_n_past_before + 1 + j, { slot.id }, true);
-                            slot.prompt.tokens.push_back(slot.spec_drafts[j]);
-                        }
-
-                        const int ret2 = llama_decode(ctx, rerun);
-                        llama_batch_free(rerun);
-                        if (ret2 != 0) {
-                            SLT_WRN(slot, "Plan A re-run decode failed with ret=%d\n", ret2);
-                        }
+                                            slot.spec_n_past_before + 1 + j_mismatch, -1);
+                        slot.prompt.tokens.keep_first(slot.spec_n_past_before + 1 + j_mismatch);
                     } else {
-                        fprintf(stderr, "[PLAN-A] FULL ACCEPT %d drafts + bonus\n", k);
-                        fflush(stderr);
+                        SLT_DBG(slot, "[MTP-IR] full accept %d drafts + bonus\n", k);
                     }
 
-                    // Emit committed tokens via process_token.
-                    // Partial reject: drafts[0..j-1] + verified[j] (correction)
-                    // Full accept:    drafts[0..k-1] + verified[k] (bonus)
+                    // Set slot.sampled for the next iteration.
+                    slot.sampled = verified[j_mismatch];
+
+                    // Emit committed tokens.
                     bool stopped = false;
-                    const int n_committed_drafts = j_mismatch;
-                    for (int j = 0; j < n_committed_drafts; j++) {
+                    for (int j = 0; j < j_mismatch; j++) {
                         completion_token_output r;
                         r.tok          = slot.spec_drafts[j];
                         r.text_to_send = common_token_to_piece(ctx, r.tok,
@@ -3156,34 +3126,51 @@ private:
                     slot.t_token_generation = std::max<int64_t>(1,
                         t_current - slot.t_start_generation) / 1e3;
 
-                    // Clear Plan A state regardless of stop
                     slot.spec_drafts.clear();
-                    slot.spec_snap.clear();
                     slot.mtp_pending     = false;
                     slot.mtp_draft_token = -1;
                     slot.mtp_i_batch     = -1;
+                    // Remember i_batch before clearing — needed below to index
+                    // into MTP logits at the j_mismatch batch position.
+                    const int saved_i_batch = slot.i_batch;
                     slot.i_batch         = -1;
 
-                    // Queue the next iteration's drafts from the freshly-
-                    // updated MTP logits (from the re-run or the spec batch).
+                    // Draft for the next iteration:
+                    //   - Full accept: MTP logits at the last batch position predict
+                    //     the token AFTER the bonus (ok to use default "last position").
+                    //   - Partial reject: MTP logits at j_mismatch's position predict
+                    //     the token AFTER the correction — exactly what the next
+                    //     iteration should draft. The last position's MTP logits
+                    //     would be conditioned on the rejected draft (wrong).
+                    //
+                    // Passing pos >= 0 uses llama_get_mtp_logits_ith to read from
+                    // the correct batch position, keeping MTP-IR's speculation duty
+                    // cycle at 100% (vs skipping drafts on reject, which halved it).
                     if (!stopped) {
-                        try_set_mtp_draft(slot);
+                        const int draft_pos = (j_mismatch < k)
+                            ? (saved_i_batch + j_mismatch)  // partial reject → last accepted
+                            : -1;                            // full accept → last position
+                        try_set_mtp_draft(slot, draft_pos);
                     }
 
-                    continue; // done with this slot for this decode step
+                    continue;
                 }
 
-                // --- Two-phase MTP: verify draft after decoding sampled token ---
-                // The sampled token was decoded alone (1-token batch).
-                // Now verify the draft against main model logits.
-                // If accepted: decode draft in a second pass (correct checkpoint position).
-                // If rejected: skip draft decode (no seq_rm needed — state is clean).
+                // --- MTP: verify drafts after decoding sampled token ---
+                // Two modes:
+                //   BATCHED (mtp_batched): snapshot state, decode [D1..Dk] in one
+                //     batch with the already-decoded T, verify, rollback on reject.
+                //     Fewer decode calls → better GPU throughput.
+                //   SEQUENTIAL (!mtp_batched): decode each draft individually,
+                //     checkpoint per draft via find_slot(). Correct on all backends.
                 if (slot.mtp_pending) {
+                    const int k = (int) slot.spec_drafts.size();
+
                     // Sample from main model at the sampled token's position
                     llama_token verified = common_sampler_sample(slot.smpl.get(), ctx, tok_idx);
                     common_sampler_accept(slot.smpl.get(), verified, true);
 
-                    slot.n_draft_total += 1;
+                    slot.n_draft_total += k;
 
                     const int64_t t_current = ggml_time_us();
                     if (slot.n_decoded == 0) {
@@ -3192,113 +3179,92 @@ private:
                         metrics.on_prompt_eval(slot);
                     }
 
-                    if (verified == slot.mtp_draft_token) {
-                        // ACCEPTED — decode the draft token in a second pass.
-                        // At this point the recurrent state checkpoint is at the
-                        // correct position (after sampled, before draft).
-                        slot.n_draft_accepted += 1;
-                        slot.n_decoded += 1;
+                    bool stopped = false;
+                    int  n_accepted = 0;
 
-                        // Output the verified/sampled token
-                        completion_token_output result_sampled;
-                        result_sampled.tok          = verified;
-                        result_sampled.text_to_send = common_token_to_piece(ctx, result_sampled.tok, accept_special_token(slot, result_sampled.tok));
-                        result_sampled.prob         = 1.0f;
+                    {
+                        // --- SEQUENTIAL path: decode each draft individually ---
+                        for (int j = 0; j < k && !stopped; j++) {
+                            if (verified != slot.spec_drafts[j]) {
+                                SLT_DBG(slot, "[MTP-SEQ] draft %d/%d rejected (verified=%d, draft=%d)\n",
+                                        j, k, (int)verified, (int)slot.spec_drafts[j]);
+                                break;
+                            }
 
-                        bool should_stop = !process_token(result_sampled, slot);
-                        if (should_stop) {
-                            slot.print_timings();
-                            send_final_response(slot);
-                            metrics.on_prediction(slot);
-                            slot.release();
-                            slot.mtp_pending = false;
-                            slot.mtp_draft_token = -1;
-                            continue;
-                        }
-
-                        // Build a 1-token batch for the draft token and decode it
-                        llama_batch draft_batch = llama_batch_init(1, 0, 1);
-                        common_batch_clear(draft_batch);
-                        common_batch_add(draft_batch, slot.mtp_draft_token, slot.prompt.tokens.pos_next(), { slot.id }, true);
-                        slot.prompt.tokens.push_back(slot.mtp_draft_token);
-
-                        fprintf(stderr, "[MTP-2PHASE] draft ACCEPTED (verified=%d), decoding draft at pos %d\n",
-                                (int)verified, (int)(slot.prompt.tokens.pos_next() - 1));
-                        fflush(stderr);
-
-                        int ret2 = llama_decode(ctx, draft_batch);
-                        llama_batch_free(draft_batch);
-
-                        if (ret2 != 0) {
-                            fprintf(stderr, "[MTP-2PHASE] ERROR: draft decode failed with ret=%d\n", ret2);
-                            fflush(stderr);
-                            // Fall through — state is still valid at pre-draft position
-                        } else {
-                            // Sample bonus token from draft's logits (the NEXT-NEXT token)
-                            llama_token bonus = common_sampler_sample(slot.smpl.get(), ctx, 0);
-                            common_sampler_accept(slot.smpl.get(), bonus, true);
+                            n_accepted++;
+                            slot.n_draft_accepted += 1;
                             slot.n_decoded += 1;
-                            slot.sampled = bonus;
 
-                            // Output the bonus token (draft/verified was already output above)
-                            completion_token_output result_bonus;
-                            result_bonus.tok          = bonus;
-                            result_bonus.text_to_send = common_token_to_piece(ctx, result_bonus.tok, accept_special_token(slot, result_bonus.tok));
-                            result_bonus.prob         = 1.0f;
+                            completion_token_output result;
+                            result.tok          = verified;
+                            result.text_to_send = common_token_to_piece(ctx, result.tok, accept_special_token(slot, result.tok));
+                            result.prob         = 1.0f;
 
-                            if (!process_token(result_bonus, slot)) {
+                            if (!process_token(result, slot)) {
                                 slot.print_timings();
                                 send_final_response(slot);
                                 metrics.on_prediction(slot);
                                 slot.release();
-                                slot.mtp_pending = false;
-                                slot.mtp_draft_token = -1;
-                                continue;
+                                stopped = true;
+                                break;
                             }
 
-                            // NOTE: do not call common_speculative_accept() here —
-                            // inline MTP bypasses common_speculative_draft(), so
-                            // spec->curr_impl is never set and the assert would fire.
-                            // Acceptance stats are tracked locally via
-                            // slot.n_draft_accepted (line above).
-                        }
-                    } else {
-                        // REJECTED — draft was never decoded, state is clean.
-                        // No seq_rm needed!
-                        fprintf(stderr, "[MTP-2PHASE] draft REJECTED (verified=%d, draft=%d)\n",
-                                (int)verified, (int)slot.mtp_draft_token);
-                        fflush(stderr);
+                            llama_batch draft_batch = llama_batch_init(1, 0, 1);
+                            common_batch_clear(draft_batch);
+                            common_batch_add(draft_batch, slot.spec_drafts[j],
+                                slot.prompt.tokens.pos_next(), { slot.id }, true);
+                            slot.prompt.tokens.push_back(slot.spec_drafts[j]);
 
+                            SLT_DBG(slot, "[MTP-SEQ] draft %d/%d accepted (verified=%d), decoding at pos %d\n",
+                                    j, k, (int)verified, (int)(slot.prompt.tokens.pos_next() - 1));
+
+                            int ret = llama_decode(ctx, draft_batch);
+                            llama_batch_free(draft_batch);
+
+                            if (ret != 0) {
+                                SLT_WRN(slot, "[MTP-SEQ] draft decode failed ret=%d\n", ret);
+                                break;
+                            }
+
+                            verified = common_sampler_sample(slot.smpl.get(), ctx, 0);
+                            common_sampler_accept(slot.smpl.get(), verified, true);
+                        }
+                    }
+
+                    if (!stopped) {
                         slot.sampled = verified;
                         slot.n_decoded += 1;
 
-                        // Output the verified token
-                        completion_token_output result_verified;
-                        result_verified.tok          = verified;
-                        result_verified.text_to_send = common_token_to_piece(ctx, result_verified.tok, accept_special_token(slot, result_verified.tok));
-                        result_verified.prob         = 1.0f;
+                        completion_token_output result;
+                        result.tok          = verified;
+                        result.text_to_send = common_token_to_piece(ctx, result.tok, accept_special_token(slot, result.tok));
+                        result.prob         = 1.0f;
 
-                        if (!process_token(result_verified, slot)) {
+                        if (!process_token(result, slot)) {
                             slot.print_timings();
                             send_final_response(slot);
                             metrics.on_prediction(slot);
                             slot.release();
-                            slot.mtp_pending = false;
-                            slot.mtp_draft_token = -1;
-                            continue;
+                            stopped = true;
+                        }
+                    }
+
+                    if (!stopped && n_accepted < k) {
+                        if (!llama_memory_seq_rm(llama_get_memory(ctx), slot.id, slot.prompt.n_tokens(), -1)) {
+                            SLT_WRN(slot, "seq_rm failed during MTP rollback at pos %d\n", (int)slot.prompt.n_tokens());
                         }
                     }
 
                     slot.t_token_generation = std::max<int64_t>(1, t_current - slot.t_start_generation) / 1e3;
                     slot.i_batch = -1;
+                    slot.mtp_pending = false;
+                    slot.mtp_draft_token = -1;
 
-                    // Producer: propose next draft from the fresh MTP logits produced
-                    // by the most recent decode. Both accept (draft_batch) and reject
-                    // (T-alone) paths leave valid MTP logits pointing at the right
-                    // next-next position. Clears mtp_pending if logits unavailable.
-                    try_set_mtp_draft(slot);
+                    if (!stopped) {
+                        try_set_mtp_draft(slot);
+                    }
 
-                    continue; // done with this slot for this decode step
+                    continue;
                 }
 
                 // --- Normal sampling (no pending MTP draft) ---

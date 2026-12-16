@@ -487,6 +487,91 @@ int llama_memory_recurrent::get_cell_count(llama_seq_id seq_id) const {
     return count;
 }
 
+int32_t llama_memory_recurrent::snapshot_create(llama_seq_id seq_id) {
+    if (seq_id < 0 || seq_id >= (int64_t) size) {
+        return -1;
+    }
+
+    const int32_t tail_id = cells[seq_id].tail;
+    if (tail_id < 0) {
+        return -1;
+    }
+
+    // Find an empty cell for the snapshot
+    int32_t snap = -1;
+    for (uint32_t i = 0; i < size; ++i) {
+        if (cells[i].is_empty() && cells[i].pos < 0) {
+            snap = i;
+            break;
+        }
+    }
+    if (snap < 0) {
+        return -1;
+    }
+
+    // Physically copy the tensor data
+    copy_cell(tail_id, snap);
+
+    // Set metadata on the snapshot cell
+    cells[snap].pos = cells[tail_id].pos;
+    cells[snap].src = snap;
+    cells[snap].seq_id.insert(seq_id);
+    used++;
+
+    return snap;
+}
+
+bool llama_memory_recurrent::snapshot_restore(llama_seq_id seq_id, int32_t snap_cell) {
+    if (seq_id < 0 || seq_id >= (int64_t) size) {
+        return false;
+    }
+    if (snap_cell < 0 || snap_cell >= (int32_t) size) {
+        return false;
+    }
+    if (!cells[snap_cell].has_seq_id(seq_id)) {
+        return false;
+    }
+
+    const int32_t tail_id = cells[seq_id].tail;
+    if (tail_id < 0) {
+        return false;
+    }
+
+    // Physically copy tensor data back from snapshot to tail
+    copy_cell(snap_cell, tail_id);
+
+    // Restore tail cell metadata to snapshot position
+    cells[tail_id].pos = cells[snap_cell].pos;
+
+    return true;
+}
+
+void llama_memory_recurrent::snapshot_free(llama_seq_id seq_id, int32_t snap_cell) {
+    if (snap_cell < 0 || snap_cell >= (int32_t) size) {
+        return;
+    }
+
+    cells[snap_cell].seq_id.erase(seq_id);
+    if (cells[snap_cell].is_empty()) {
+        cells[snap_cell].pos = -1;
+        cells[snap_cell].src = -1;
+        used--;
+        if ((uint32_t) snap_cell < head) {
+            head = snap_cell;
+        }
+    }
+}
+
+void llama_memory_recurrent::set_tail_pos(llama_seq_id seq_id, llama_pos pos) {
+    if (seq_id < 0 || seq_id >= (int32_t) cells.size()) {
+        return;
+    }
+    const int32_t tail_id = cells[seq_id].tail;
+    if (tail_id >= 0 && tail_id < (int32_t) size) {
+        cells[tail_id].pos = pos;
+    }
+}
+
 std::map<ggml_backend_buffer_type_t, size_t> llama_memory_recurrent::memory_breakdown() const {
     std::map<ggml_backend_buffer_type_t, size_t> ret;
     for (const auto & [_, buf] : ctxs_bufs) {

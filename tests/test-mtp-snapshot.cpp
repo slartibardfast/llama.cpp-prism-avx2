@@ -1,10 +1,10 @@
-// Plan A foundation test:
+// MTP-IR foundation test:
 //   Verifies that llama_state_seq_get_data_ext / set_data_ext with
 //   LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY correctly snapshots and restores
 //   the recurrent DeltaNet state of a hybrid model, within the same
 //   context and same seq_id.
 //
-// The flow mirrors what Plan A 1-phase spec decode will do at runtime:
+// The flow mirrors what MTP-IR 1-phase spec decode will do at runtime:
 //   1. Process a prompt → state at position P
 //   2. Snapshot seq 0 recurrent state → buffer
 //   3. Decode N tokens → state at P+N, record sampled token T_ref
@@ -13,7 +13,7 @@
 //   6. Sample next token, must equal T_ref
 //
 // Pass criteria: step 6 matches. Failure means the snapshot API
-// doesn't faithfully restore the hybrid state and Plan A can't use it.
+// doesn't faithfully restore the hybrid state and MTP-IR can't use it.
 
 #include "arg.h"
 #include "common.h"

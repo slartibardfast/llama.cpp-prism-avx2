@@ -397,7 +397,16 @@ std::pair<ggml_tensor *, ggml_tensor *> llm_build_delta_net_base::build_delta_ne
     GGML_ASSERT(b->ne[0] == 1   && b->ne[1] == H_v && b->ne[2] == n_tokens && b->ne[3] == n_seqs);
     GGML_ASSERT(s->ne[0] == S_v && s->ne[1] == S_v && s->ne[2] == H_v      && s->ne[3] == n_seqs);
 
-    ggml_tensor * result = ggml_gated_delta_net(ctx0, q, k, v, g, b, s);
+    // For multi-token batches, emit per-token intermediate states so MTP
+    // speculative decode can roll back to any token position without rerunning.
+    const bool emit_intermediates = (n_tokens > 1);
+    ggml_tensor * result;
+    if (emit_intermediates) {
+        result = ggml_gated_delta_net_ext(ctx0, q, k, v, g, b, s, true);
+    } else {
+        result = ggml_gated_delta_net(ctx0, q, k, v, g, b, s);
+    }
+
     if (n_tokens == 1) {
         cb(result, LLAMA_TENSOR_NAME_FGDN_AR, il);
     } else {
@@ -410,12 +419,21 @@ std::pair<ggml_tensor *, ggml_tensor *> llm_build_delta_net_base::build_delta_ne
             ggml_row_size(result->type, S_v * H_v),
             ggml_row_size(result->type, S_v * H_v * n_tokens), 0);
 
+    // State region starts after the output values.
+    // With intermediates: T copies of state, each S_v * S_v * H_v * n_seqs.
+    // Without: 1 copy.
+    // In both cases, the LAST copy is the final state (what the caller needs
+    // for graph continuity and cache write-back of the current tail position).
+    const int64_t state_copy_size = S_v * S_v * H_v * n_seqs;
+    const int64_t n_state_copies = emit_intermediates ? n_tokens : 1;
+    const int64_t last_state_offset = S_v * H_v * n_tokens * n_seqs + (n_state_copies - 1) * state_copy_size;
+
     ggml_tensor * new_state = ggml_view_4d(ctx0, result,
             S_v, S_v, H_v, n_seqs,
             ggml_row_size(result->type, S_v),
             ggml_row_size(result->type, S_v * S_v),
             ggml_row_size(result->type, S_v * S_v * H_v),
-            ggml_row_size(result->type, S_v * H_v * n_tokens * n_seqs));
+            ggml_row_size(result->type, last_state_offset));
 
     return {output, new_state};
 }

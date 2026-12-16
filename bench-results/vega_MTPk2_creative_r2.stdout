@@ -1,0 +1,39 @@
+
+Loading model... |-\|/-\|/-\|/-\|/-\ 
+
+
+▄▄ ▄▄
+██ ██
+██ ██  ▀▀█▄ ███▄███▄  ▀▀█▄    ▄████ ████▄ ████▄
+██ ██ ▄█▀██ ██ ██ ██ ▄█▀██    ██    ██ ██ ██ ██
+██ ██ ▀█▄██ ██ ██ ██ ▀█▄██ ██ ▀████ ████▀ ████▀
+                                    ██    ██
+                                    ▀▀    ▀▀
+
+build      : b9081-6f157e423
+model      : Qwen3.5-0.8B-Q8_0-MTP.gguf
+modalities : text
+
+available commands:
+  /exit or Ctrl+C     stop or exit
+  /regen              regenerate the last response
+  /clear              clear the chat history
+  /read <file>        add a text file
+  /glob <pattern>     add text files using globbing pattern
+
+
+> Once upon a time in a faraway kingdom there lived a dragon who
+
+| [Start thinking]
+Thinking Process:
+
+1.  **Analyze the Request:**
+    *   Input: "Once upon a time in a faraway kingdom there lived a dragon who"
+    *   Context: This is a classic opening sentence for a fairy tale or a story prompt.
+    *   Task: The user has provided a sentence that ends abruptly. They likely want me to continue the story, complete the sentence, or ask for more details about the dragon.
+    *   Constraint: I am an AI assistant. I need to follow safety guidelines.
+    *   Safety Check: The prompt is a classic fairy tale opening
+
+[ Prompt: 289.5 t/s | Generation: 125.0 t/s ]
+
+Exiting...

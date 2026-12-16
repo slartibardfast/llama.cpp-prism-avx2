@@ -1,0 +1,46 @@
+
+Loading model... |-\|/-\|/-\| 
+
+
+▄▄ ▄▄
+██ ██
+██ ██  ▀▀█▄ ███▄███▄  ▀▀█▄    ▄████ ████▄ ████▄
+██ ██ ▄█▀██ ██ ██ ██ ▄█▀██    ██    ██ ██ ██ ██
+██ ██ ▀█▄██ ██ ██ ██ ▀█▄██ ██ ▀████ ████▀ ████▀
+                                    ██    ██
+                                    ▀▀    ▀▀
+
+build      : b9081-6f157e423
+model      : Qwen3.5-0.8B-Q8_0-MTP.gguf
+modalities : text
+
+available commands:
+  /exit or Ctrl+C     stop or exit
+  /regen              regenerate the last response
+  /clear              clear the chat history
+  /read <file>        add a text file
+  /glob <pattern>     add text files using globbing pattern
+
+
+> The capital of France is
+
+| [Start thinking]
+Thinking Process:
+
+1.  **Analyze the Request:**
+    *   Input: "The capital of France is"
+    *   Intent: The user is asking for the capital city of France.
+    *   Task: Provide the answer.
+
+2.  **Retrieve Knowledge:**
+    *   Question: What is the capital of France?
+    *   Fact: Paris is the capital of France.
+    *   Answer: Paris.
+
+3.  **Formulate Output:**
+    *   Direct answer: Paris.
+    *   Optional context (optional but helpful): Mention it's the
+
+[ Prompt: 445.8 t/s | Generation: 209.9 t/s ]
+
+Exiting...

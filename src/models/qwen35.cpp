@@ -360,6 +360,47 @@ ggml_tensor * llm_build_qwen35::build_layer_attn_linear(
                 ggml_view_2d(ctx0, ssm_states_all, hparams.n_embd_s(), n_seqs, ssm_states_all->nb[1],
                     kv_head * hparams.n_embd_s() * ggml_element_size(ssm_states_all))));
 
+    // Store intermediate state info for MTP-IR rollback.
+    // new_state is a view into the gated_delta_net result tensor; src[0] is the
+    // raw result that contains per-token intermediate states when emit_intermediates=true.
+    // conv_input_keep is an explicit copy that persists past the scheduler's
+    // buffer reclamation window so we can read intermediate conv states post-compute.
+    if (n_seq_tokens > 1 && new_state->src[0] != nullptr &&
+            new_state->src[0]->op == GGML_OP_GATED_DELTA_NET) {
+        ggml_tensor * conv_input_keep = ggml_cpy(ctx0, conv_input,
+            ggml_new_tensor_3d(ctx0, conv_input->type,
+                conv_input->ne[0], conv_input->ne[1], conv_input->ne[2]));
+        ggml_set_name(conv_input_keep, "conv_input_keep");
+        ggml_build_forward_expand(gf, conv_input_keep);
+
+        // Persist the gated_delta_net result tensor past the scheduler's buffer
+        // reclamation window. The cpy-to-cache above only keeps the FINAL state
+        // alive (in the cache); the per-token intermediates live in the op's
+        // output buffer, which the scheduler reuses after all consumers run.
+        // Without this explicit keep-copy, the rollback reads stale/garbage
+        // data from the reused buffer (isolated via test-intermediate-rollback).
+        ggml_tensor * dn_result = new_state->src[0];
+        ggml_tensor * dn_result_keep = ggml_cpy(ctx0, dn_result,
+            ggml_new_tensor_2d(ctx0, dn_result->type,
+                dn_result->ne[0], dn_result->ne[1]));
+        ggml_set_name(dn_result_keep, "dn_result_keep");
+        ggml_build_forward_expand(gf, dn_result_keep);
+
+        res->delta_net_intermediates.push_back({
+            dn_result_keep,
+            ssm_states_all,
+            head_v_dim,
+            num_v_heads,
+            n_seq_tokens,
+            n_seqs,
+            (int64_t)kv_head,
+            conv_input_keep,
+            conv_states_all,
+            conv_kernel_size,
+            conv_channels,
+        });
+    }
+
     // z: [head_dim, n_heads, n_tokens, n_seqs] -> [n_heads * n_tokens * n_seqs, head_dim]
     ggml_tensor * z_2d = ggml_reshape_4d(ctx0, z, head_v_dim, num_v_heads, n_seq_tokens, n_seqs);
 
@@ -417,7 +458,7 @@ void llm_build_qwen35::build_mtp_head(
     const int n_transformer_layers = n_layer - hparams.nextn_predict_layers;
     const int64_t n_embd_head = hparams.n_embd_head_v();
 
-    // Plan A Phase 2: chained MTP rollout count. Default 1 keeps existing behavior;
+    // Chained MTP rollout count. Default 1 keeps existing behavior;
     // set LLAMA_MTP_ROLLOUT=N to produce N stacked draft logits from one main decode,
     // each iteration reusing the SAME MTP layer weights with the previous iteration's
     // argmax as the new greedy-token input.

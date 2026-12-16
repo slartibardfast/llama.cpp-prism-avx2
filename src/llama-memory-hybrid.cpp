@@ -200,6 +200,22 @@ llama_memory_recurrent * llama_memory_hybrid::get_mem_recr() const {
     return mem_recr.get();
 }
 
+int32_t llama_memory_hybrid::snapshot_create(llama_seq_id seq_id) {
+    return mem_recr->snapshot_create(seq_id);
+}
+
+bool llama_memory_hybrid::snapshot_restore(llama_seq_id seq_id, int32_t snap_cell) {
+    return mem_recr->snapshot_restore(seq_id, snap_cell);
+}
+
+void llama_memory_hybrid::snapshot_free(llama_seq_id seq_id, int32_t snap_cell) {
+    mem_recr->snapshot_free(seq_id, snap_cell);
+}
+
+void llama_memory_hybrid::set_tail_pos(llama_seq_id seq_id, llama_pos pos) {
+    mem_recr->set_tail_pos(seq_id, pos);
+}
+
 llama_memory_hybrid_context::llama_memory_hybrid_context(llama_memory_status status) : status(status) {}
 
 llama_memory_hybrid_context::llama_memory_hybrid_context(llama_memory_hybrid * mem) :

@@ -1084,14 +1084,20 @@ void common_speculative_begin(common_speculative * spec, const llama_tokens & pr
     }
 }
 
-llama_tokens common_mtp_read_drafts(llama_context * ctx_tgt, int k_max) {
+llama_tokens common_mtp_read_drafts(llama_context * ctx_tgt, int k_max, int pos) {
     llama_tokens result;
 
     if (k_max <= 0) {
         return result;
     }
 
-    const float * mtp_logits = llama_get_mtp_logits(ctx_tgt);
+    // pos == -1 preserves the original behaviour (last batch position).
+    // pos >= 0 selects a specific batch position — used by MTP-IR on partial
+    // reject to draft from the j_mismatch position (the last accepted token)
+    // instead of the last (rejected-draft) position.
+    const float * mtp_logits = (pos < 0)
+        ? llama_get_mtp_logits(ctx_tgt)
+        : llama_get_mtp_logits_ith(ctx_tgt, pos);
     if (mtp_logits == nullptr) {
         return result;
     }
@@ -1104,7 +1110,7 @@ llama_tokens common_mtp_read_drafts(llama_context * ctx_tgt, int k_max) {
 
     // When the graph was built with chained rollout, the stacked tensor holds
     // drafts for multiple output positions interleaved iteration-major. At
-    // single-token generation (the Plan A path) there is exactly one output
+    // single-token generation (the MTP-IR path) there is exactly one output
     // position, so rows 0..n-1 correspond directly to rollout iterations
     // 0..n-1, i.e. predictions for positions P+2, P+3, ..., P+n+1 given the
     // last committed token at P+1. Pick up to k_max consecutive rows from row 0.

@@ -252,6 +252,29 @@ set_tests_properties(test-state-restore-fragmented PROPERTIES FIXTURES_REQUIRED 
 # Recurrent snapshot/restore for hybrid DeltaNet models (needs a hybrid model).
 llama_build_and_test(test-mtp-snapshot.cpp LABEL "manual-hybrid")
 
+# MTP-IR intermediate-rollback bisection: three-path state comparison on a real
+# hybrid model, isolates whether a bug is Vulkan-specific (ggml_cpy for
+# conv_input_keep) or generic rollback logic.
+llama_build_and_test(test-intermediate-rollback.cpp LABEL "manual-hybrid")
+
+# MTP-IR per-position logits verification: logits at position i of a
+# multi-token batch must match a standalone single-token decode's logits
+# (semantic invariant for drafting from j_mismatch on partial reject).
+llama_build_and_test(test-mtp-logits-ith.cpp LABEL "manual-hybrid")
+
+# GATED_DELTA_NET intermediate state output (pure ggml op test, no model needed).
+# Links ggml (which pulls in all registered backends — CPU, Vulkan, etc.)
+add_executable(test-gdn-intermediate-state test-gdn-intermediate-state.cpp)
+target_link_libraries(test-gdn-intermediate-state PRIVATE ggml)
+target_include_directories(test-gdn-intermediate-state PRIVATE ${CMAKE_SOURCE_DIR}/ggml/include)
+
+# Batch-shape invariance across backends (MTP-IR precision invariant). Pure ggml op test,
+# no model needed. Verifies mul_mat / ssm_conv produce identical token-0 output
+# for 1-token vs 2-token inputs. Required for MTP intermediate rollback precision.
+add_executable(test-vulkan-batch-invariance test-vulkan-batch-invariance.cpp)
+target_link_libraries(test-vulkan-batch-invariance PRIVATE ggml)
+target_include_directories(test-vulkan-batch-invariance PRIVATE ${CMAKE_SOURCE_DIR}/ggml/include)
+
 # TurboQuant KV cache correctness fixtures (no model needed — pure math / synthetic data).
 add_executable(test-turbo-kv-rht test-turbo-kv-rht.cpp)
 target_link_libraries(test-turbo-kv-rht PRIVATE ggml-base)

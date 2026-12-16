@@ -911,6 +911,60 @@ extern "C" {
            llama_state_seq_flags   flags);
 
     //
+    // Recurrent state snapshots (lightweight, for speculative decode rollback)
+    // These use physical cell copies (memcpy on CPU, buffer copy on GPU) —
+    // much cheaper than the serialize/deserialize state_seq_{get,set}_data_ext path.
+    // Only operates on recurrent/hybrid memory. Returns -1/false on non-recurrent contexts.
+    //
+
+    // Save the current recurrent state for seq_id. Returns snapshot cell index, or -1 on failure.
+    LLAMA_API int32_t llama_memory_snapshot_create(
+            llama_memory_t mem,
+            llama_seq_id   seq_id);
+
+    // Restore recurrent state from a snapshot cell. Returns true on success.
+    LLAMA_API bool llama_memory_snapshot_restore(
+            llama_memory_t mem,
+            llama_seq_id   seq_id,
+                   int32_t snap_cell);
+
+    // Free a snapshot cell that is no longer needed.
+    LLAMA_API void llama_memory_snapshot_free(
+            llama_memory_t mem,
+            llama_seq_id   seq_id,
+                   int32_t snap_cell);
+
+    // Lightweight direct-tensor recurrent state snapshot.
+    // Much faster than llama_state_seq_get/set_data_ext (no serialization overhead).
+    LLAMA_API size_t llama_recurrent_state_size(
+            struct llama_context * ctx,
+                    llama_seq_id   seq_id);
+
+    LLAMA_API size_t llama_save_recurrent_state(
+            struct llama_context * ctx,
+                    llama_seq_id   seq_id,
+                         uint8_t * dst,
+                          size_t   dst_size);
+
+    LLAMA_API size_t llama_restore_recurrent_state(
+            struct llama_context * ctx,
+                    llama_seq_id   seq_id,
+                   const uint8_t * src,
+                          size_t   src_size);
+
+    // Roll back delta-net recurrent state to the per-token intermediate
+    // snapshot at token_idx (0-based within the last decoded batch).
+    // Reads the state from the compute buffer and writes it to the cache.
+    // Also updates the recurrent cell position to target_pos so that
+    // subsequent seq_rm calls work correctly.
+    // Must be called between llama_decode() returning and the next decode.
+    LLAMA_API bool llama_rollback_delta_net_state(
+            struct llama_context * ctx,
+                          int32_t token_idx,
+                     llama_seq_id seq_id,
+                        llama_pos target_pos);
+
+    //
     // Decoding
     //
 
@@ -1015,7 +1069,13 @@ extern "C" {
     // With chained rollout (LLAMA_MTP_ROLLOUT or runtime n_draft_rollout > 1),
     // returns mtp_n_drafts * mtp_n_vocab floats arranged as a row-major
     // [mtp_n_drafts][mtp_n_vocab] stack. Draft j starts at offset j*mtp_n_vocab.
+    // Without position argument: returns the LAST batch position's chunk.
     LLAMA_API float * llama_get_mtp_logits(struct llama_context * ctx);
+    // Position-indexed variant: returns MTP logits for batch position i
+    // (0-based within the last decoded batch). Returns nullptr if i is out
+    // of range [0, n_pos). Used by MTP-IR on partial reject to draft from
+    // the j_mismatch position instead of the last (rejected) position.
+    LLAMA_API float * llama_get_mtp_logits_ith(struct llama_context * ctx, int32_t i);
     LLAMA_API int64_t llama_get_mtp_n_vocab(struct llama_context * ctx);
     LLAMA_API int64_t llama_get_mtp_n_drafts(struct llama_context * ctx);
 
